@@ -82,7 +82,6 @@ public class ProcessConfigNode extends ElementNode {
         Process process = model.getModelElementsByType(Process.class).iterator().next();
         DomElement processDom = process.getDomElement();
         List<ElementNodeInput> nodeInputs = new ArrayList<>();
-        nodeInputs.add(createInputFromAttribute(PROCESS_ID, id, true));
 
         BpmnComponent elementDefinition = componentLibrary.getComponentByName(elementType)
                 .orElseThrow(() -> new IllegalStateException("No component definition found for element type: " + elementType));
@@ -95,6 +94,11 @@ public class ProcessConfigNode extends ElementNode {
             if (attrValue != null) {
                 nodeInputs.add(createInputFromAttribute(inputName, attrValue, true));
             }
+        }
+
+        // Models not rendered by this library carry no processId attribute, so fall back to the process element id
+        if (nodeInputs.stream().noneMatch(input -> PROCESS_ID.equals(input.getName()))) {
+            nodeInputs.add(0, createInputFromAttribute(PROCESS_ID, id, true));
         }
 
         return nodeInputs;
