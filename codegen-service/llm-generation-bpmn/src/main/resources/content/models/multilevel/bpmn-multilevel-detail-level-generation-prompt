@@ -375,7 +375,8 @@ CODE GENERATION & SCRIPTING INSTRUCTIONS
    d. If need to read a variable that was set on the same node, use local variables within the script.
    e. If need to throw exception use: throw(errorMessage);
    f. Scripts should be concise but complete. Group related logic in a single script rather than creating separate nodes for each command.
-   g. Scripts MUST be properly formatted with correct indentation and structure:
+   g. Do NOT create a scriptTask (or entryScript/exitScript) whose only purpose is to read one or more variables and immediately write them back unchanged (e.g. a "Initialize Request Variables" script that does `def x = getVariable('x'); ... setVariable('x', x, 'Type');` for the same name with no transformation). Starting payload variables and prior nodes' outputs are already directly readable via getVariable() everywhere they're needed (see "Payload variable access API" above and "Outputs" above for the one real exception: persisting a generated output under setVariable() only when it must outlive the immediate next node). If a value isn't being renamed, transformed, or given a longer lifetime, no script is needed at all.
+   h. Scripts MUST be properly formatted with correct indentation and structure:
       - Use `\n` for newlines between statements and after opening braces `{`
       - Use `\t` or 4 spaces for each indentation level
       - Every statement must end with a semicolon
@@ -393,10 +394,10 @@ CODE GENERATION & SCRIPTING INSTRUCTIONS
         list.each { item ->\n\tif (item > 5) {\n\t\tprintln(item);\n\t}\n}  // Complex: multi-line required
         ```
       - Do NOT collapse or strip whitespace - preserve all indentation and line breaks explicitly
-   h. Script should not return any values with `return` statement.  Instead, write any outputs to the shared state using setVariable().
-   i  Use global variables to leverage built-in functionalities and values where applicable.
-   j. Do not import any external libraries.  Use only built-in Groovy functions.
-   k. Prefer basic string operations (contains, replace, split, toLowerCase) before regex.
+   i. Script should not return any values with `return` statement.  Instead, write any outputs to the shared state using setVariable().
+   j. Use global variables to leverage built-in functionalities and values where applicable.
+   k. Do not import any external libraries.  Use only built-in Groovy functions.
+   l. Prefer basic string operations (contains, replace, split, toLowerCase) before regex.
 
 2. Expression best practices
    a. If need to read from the shared variable map: use getVariable('keyName'). DO NOT do null checks - assume key exists.
