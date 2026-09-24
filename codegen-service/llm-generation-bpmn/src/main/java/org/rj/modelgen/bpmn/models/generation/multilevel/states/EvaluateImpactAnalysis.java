@@ -148,6 +148,7 @@ public class EvaluateImpactAnalysis extends ModelInterfaceState implements Commo
 
             final ImpactAnalysisResult result = ImpactAnalysisResult.fromJson(json);
             getPayload().put(MultiLevelModelStandardPayloadData.ImpactAnalysis, result);
+            getPayload().put(StandardModelData.Commentary, result.getReasoning());
             return result;
         } catch (Exception e) {
             LOG.warn("Failed to parse impact analysis JSON in evaluation phase ({}); raw content: [{}]; falling back to normal generation",

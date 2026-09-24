@@ -20,7 +20,8 @@ public enum StandardModelData {
     CanvasModel,
     ModelValidationMessages,
     ErrorDetail,
-    Cancel;
+    Cancel,
+    Commentary;
 
     @Override
     public String toString() {
