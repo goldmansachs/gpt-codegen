@@ -16,6 +16,7 @@ public class UIGenerationModelInputPayload extends ModelInterfaceInputPayload {
     public static final String IMPACT_ANALYSIS = "impactAnalysis";
     public static final String FORMAL_ANALYSIS = "formalAnalysis";
     public static final String PROMPT_HISTORY = "promptHistory";
+    public static final String EXTERNAL_DATA_SUPPORTED = "externalDataSupported";
 
     /**
      * Prior turns of this session, as alternating user request and assistant commentary, supplied
