@@ -133,6 +133,14 @@ ${conversationHistory}
 ```
 
 </#if>
+<#if documentationContext?? && documentationContext?has_content>
+=== RELEVANT DOCUMENTATION ===
+Background context from the Workflow platform documentation that may help you understand the request:
+```
+${documentationContext}
+```
+
+</#if>
 === USER REQUEST ===
 ```
 ${formalAnalysis}
