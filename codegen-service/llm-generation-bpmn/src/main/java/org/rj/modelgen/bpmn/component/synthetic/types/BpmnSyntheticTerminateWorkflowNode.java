@@ -16,7 +16,6 @@ import java.util.List;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.IS_INTERRUPTING;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.MESSAGE_REF;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.*;
-import static org.rj.modelgen.bpmn.generation.BpmnConstants.ProcessConfigConstants.WORKFLOW_ACTION_DETAILS;
 
 public class BpmnSyntheticTerminateWorkflowNode implements BpmnSyntheticElementNode {
 
@@ -30,7 +29,14 @@ public class BpmnSyntheticTerminateWorkflowNode implements BpmnSyntheticElementN
     private static final String DEFAULT_MESSAGE_ID = "terminate";
 
     // Workflow action constants
-    private static final String ACTION_NAME = "SEND_MESSAGE_terminate";
+    private static final String ACTION_INPUT_NAME = "action";
+    private static final String ACTION_ID_PROP = "actionId";
+    private static final String ACTION_TYPE_PROP = "actionType";
+    private static final String ACTION_NAME_PROP = "actionName";
+    private static final String AVAILABILITY_SCRIPT_PROP = "availabilityScript";
+    private static final String ACTION_THEME_PROP = "actionTheme";
+    private static final String ACTION_MULTIPLICITY_PROP = "actionMultiplicity";
+    private static final String ACTION_ID = "SEND_MESSAGE_terminate";
     private static final String ACTION_TYPE = "SEND_MESSAGE";
     private static final String ACTION_DISPLAY_NAME = "Terminate Process";
     private static final String ACTION_AVAILABILITY = "return input.assignedToInvokingUser && input.taskStatus == \"IN_PROGRESS\";";
@@ -121,8 +127,8 @@ public class BpmnSyntheticTerminateWorkflowNode implements BpmnSyntheticElementN
         }
 
         // Check if a SEND_MESSAGE action for the terminate message already exists
-        boolean exists = processConfig.findAllInputs(WORKFLOW_ACTION_DETAILS).stream()
-                .anyMatch(input -> ACTION_TYPE.equals(input.findPropertyValueOrDefault("action", ""))
+        boolean exists = processConfig.findAllInputs(ACTION_INPUT_NAME).stream()
+                .anyMatch(input -> ACTION_TYPE.equals(input.findPropertyValueOrDefault(ACTION_TYPE_PROP, ""))
                         && DEFAULT_MESSAGE_ID.equals(input.findPropertyValueOrDefault(MESSAGE_REF, "")));
         if (exists) {
             LOG.debug("Terminate SEND_MESSAGE workflow action already present, skipping injection");
@@ -130,15 +136,15 @@ public class BpmnSyntheticTerminateWorkflowNode implements BpmnSyntheticElementN
         }
 
         ElementNodeInput actionInput = new ElementNodeInput();
-        actionInput.setName(WORKFLOW_ACTION_DETAILS);
+        actionInput.setName(ACTION_INPUT_NAME);
         actionInput.setProperties(List.of(
-                createInput("name", ACTION_NAME),
-                createInput("action", ACTION_TYPE),
-                createInput("displayName", ACTION_DISPLAY_NAME),
-                createInput("availability", ACTION_AVAILABILITY),
-                createInput("messageRef", DEFAULT_MESSAGE_ID),
-                createInput("actionMultiplicity", ACTION_MULTIPLICITY),
-                createInput("theme", ACTION_THEME)
+                createInput(ACTION_ID_PROP, ACTION_ID),
+                createInput(ACTION_TYPE_PROP, ACTION_TYPE),
+                createInput(ACTION_NAME_PROP, ACTION_DISPLAY_NAME),
+                createInput(AVAILABILITY_SCRIPT_PROP, ACTION_AVAILABILITY),
+                createInput(MESSAGE_REF, DEFAULT_MESSAGE_ID),
+                createInput(ACTION_MULTIPLICITY_PROP, ACTION_MULTIPLICITY),
+                createInput(ACTION_THEME_PROP, ACTION_THEME)
         ));
 
         if (processConfig.getInputs() == null) {
