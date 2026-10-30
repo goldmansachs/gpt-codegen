@@ -21,7 +21,8 @@ public enum StandardModelData {
     ModelValidationMessages,
     ErrorDetail,
     Cancel,
-    Commentary;
+    Commentary,
+    ModelChanged;
 
     @Override
     public String toString() {

@@ -108,6 +108,7 @@ public class EvaluateImpactAnalysis extends ModelInterfaceState implements Commo
                 .withPayloadData(StandardModelData.GeneratedModel, bpmnModel)
                 .withPayloadData(StandardModelData.ModelAssets, modelAssets)
                 .withPayloadData(StandardModelData.ModelValidationMessages, List.of())
+                .withPayloadData(StandardModelData.ModelChanged, false)
                 .mono();
     }
 
@@ -125,6 +126,7 @@ public class EvaluateImpactAnalysis extends ModelInterfaceState implements Commo
                 .withPayloadData(StandardModelData.GeneratedModel, null)
                 .withPayloadData(StandardModelData.ModelAssets, new BpmnModelAssets())
                 .withPayloadData(StandardModelData.ModelValidationMessages, List.of())
+                .withPayloadData(StandardModelData.ModelChanged, false)
                 .mono();
     }
 

@@ -15,6 +15,7 @@ public class BpmnGenerationComplete extends GenerationComplete {
     private BpmnModelAssets modelAssets;
     private BpmnModelInstance generatedBpmn;
     private List<String> bpmnValidationMessages = List.of();
+    private boolean modelChanged;
 
     public BpmnGenerationComplete() {
         super(BpmnGenerationComplete.class);
@@ -32,6 +33,7 @@ public class BpmnGenerationComplete extends GenerationComplete {
         this.modelAssets = getPayload().get(StandardModelData.ModelAssets);
         this.generatedBpmn = getPayload().get(StandardModelData.GeneratedModel);
         this.bpmnValidationMessages = getPayload().get(StandardModelData.ModelValidationMessages);
+        this.modelChanged = getPayload().getOrElse(StandardModelData.ModelChanged, true);
 
         return terminalSignal();
     }
@@ -50,5 +52,9 @@ public class BpmnGenerationComplete extends GenerationComplete {
 
     public List<String> getBpmnValidationMessages() {
         return bpmnValidationMessages;
+    }
+
+    public boolean isModelChanged() {
+        return modelChanged;
     }
 }

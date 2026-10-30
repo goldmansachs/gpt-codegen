@@ -83,6 +83,7 @@ public class EvaluateUIImpactAnalysis extends ModelInterfaceState implements Com
                 .withPayloadData(UIGenerationModelInputPayload.COMMENTARY, commentary)
                 .withPayloadData(UIGenerationModelInputPayload.UI_OUTPUT, canvasModel)
                 .withPayloadData(StandardModelData.ModelValidationMessages, List.<String>of())
+                .withPayloadData(StandardModelData.ModelChanged, false)
                 .mono();
     }
 
@@ -96,6 +97,7 @@ public class EvaluateUIImpactAnalysis extends ModelInterfaceState implements Com
                 .withPayloadData(UIGenerationModelInputPayload.COMMENTARY, commentary)
                 .withPayloadData(UIGenerationModelInputPayload.UI_OUTPUT, (String) null)
                 .withPayloadData(StandardModelData.ModelValidationMessages, List.<String>of())
+                .withPayloadData(StandardModelData.ModelChanged, false)
                 .mono();
     }
 
