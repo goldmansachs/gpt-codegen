@@ -12,6 +12,7 @@ import java.util.Set;
 public class BpmnModelAssets extends ModelAssets<ElementNodeUnresolvedInput> {
 
     private List<BpmnUIComponent> uiComponents;
+    private BpmnGeneratedTest generatedTests;
     private List<PayloadVariable> startingPayload;
 
     public BpmnModelAssets() {
@@ -54,6 +55,14 @@ public class BpmnModelAssets extends ModelAssets<ElementNodeUnresolvedInput> {
         this.uiComponents = uiComponents;
     }
 
+    public BpmnGeneratedTest getGeneratedTests() {
+        return generatedTests;
+    }
+
+    public void setGeneratedTests(BpmnGeneratedTest generatedTests) {
+        this.generatedTests = generatedTests;
+    }
+
     public List<PayloadVariable> getStartingPayload() {
         return startingPayload;
     }
@@ -72,6 +81,10 @@ public class BpmnModelAssets extends ModelAssets<ElementNodeUnresolvedInput> {
                 this.uiComponents = new ArrayList<>();
             }
             this.uiComponents.addAll(bpmnOther.getUiComponents());
+        }
+
+        if (this.generatedTests == null && bpmnOther.getGeneratedTests() != null) {
+            this.generatedTests = bpmnOther.getGeneratedTests();
         }
 
         if (this.startingPayload == null && bpmnOther.getStartingPayload() != null) {

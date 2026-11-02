@@ -17,6 +17,7 @@ public enum MultiLevelModelStandardPayloadData {
     OriginalDetailLevelModel,
     InitialValidations,
     ModelFactory,
+    GeneratedTests,
     UIComponents,
     OriginalCanvasLayout;
 

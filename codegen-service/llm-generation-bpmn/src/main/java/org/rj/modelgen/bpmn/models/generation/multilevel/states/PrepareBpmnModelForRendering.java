@@ -10,6 +10,7 @@ import org.rj.modelgen.bpmn.intrep.model.ElementConnection;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
+import org.rj.modelgen.bpmn.intrep.model.assets.BpmnGeneratedTest;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnUIComponent;
 import org.rj.modelgen.bpmn.intrep.model.assets.ElementNodeUnresolvedInput;
 import org.rj.modelgen.bpmn.models.generation.multilevel.BpmnMultiLevelGenerationModel;
@@ -252,6 +253,12 @@ public class PrepareBpmnModelForRendering extends PrepareModelForRendering {
             uiComponents = new ArrayList<>(uiComponentsRaw); // Update UI components, if available
         }
 
+        BpmnGeneratedTest generatedTestsRaw = getPayload().get(MultiLevelModelStandardPayloadData.GeneratedTests);
+        BpmnGeneratedTest generatedTests = modelAssets.getGeneratedTests() != null ? modelAssets.getGeneratedTests() : null;
+        if (generatedTestsRaw != null) {
+            generatedTests = generatedTestsRaw; // Update generated tests, if available
+        }
+
         List<ElementNodeUnresolvedInput> unresolvedInputs = identifyUnresolvedInputs(model);
 
         Collection<PayloadVariable> processVarsRaw = getPayload().get(MultiLevelModelStandardPayloadData.ProcessVariables);
@@ -262,6 +269,7 @@ public class PrepareBpmnModelForRendering extends PrepareModelForRendering {
 
         modelAssets.setStartingPayload(startingPayload);
         modelAssets.setUiComponents(uiComponents);
+        modelAssets.setGeneratedTests(generatedTests);
         modelAssets.setUnresolvedInputs(unresolvedInputs);
         getPayload().put(StandardModelData.ModelAssets.toString(), modelAssets);
     }
