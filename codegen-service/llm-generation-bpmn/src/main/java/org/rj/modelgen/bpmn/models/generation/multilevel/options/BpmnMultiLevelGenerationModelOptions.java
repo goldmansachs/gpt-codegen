@@ -6,6 +6,7 @@ public class BpmnMultiLevelGenerationModelOptions extends MultiLevelGenerationMo
     private boolean addPlaceholderForUnknownComponents = false;
     private boolean addPromptSpecificGlobalVariables = false;
     private boolean addStartingPayloadVariables = true;
+    private boolean generateTests = false;
 
     protected BpmnMultiLevelGenerationModelOptions() {
         super();
@@ -51,6 +52,19 @@ public class BpmnMultiLevelGenerationModelOptions extends MultiLevelGenerationMo
 
     public BpmnMultiLevelGenerationModelOptions withAddStartingPayloadVariables(boolean addStartingPayloadVariables) {
         setAddStartingPayloadVariables(addStartingPayloadVariables);
+        return this;
+    }
+
+    public boolean shouldGenerateTests() {
+        return generateTests;
+    }
+
+    public void setGenerateTests(boolean generateTests) {
+        this.generateTests = generateTests;
+    }
+
+    public BpmnMultiLevelGenerationModelOptions withGenerateTests(boolean generateTests) {
+        setGenerateTests(generateTests);
         return this;
     }
 
