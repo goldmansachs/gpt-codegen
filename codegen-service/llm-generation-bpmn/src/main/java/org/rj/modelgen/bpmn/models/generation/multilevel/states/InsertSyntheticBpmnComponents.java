@@ -4,7 +4,6 @@ import org.rj.modelgen.bpmn.component.BpmnComponent;
 import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.models.generation.base.signals.BpmnGenerationSignals;
 import org.rj.modelgen.bpmn.models.generation.multilevel.BpmnMultiLevelGenerationModel;
-import org.rj.modelgen.bpmn.models.generation.multilevel.data.ImpactAnalysisResult;
 import org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelModelStandardPayloadData;
 import org.rj.modelgen.llm.state.ModelInterfaceSignal;
 import org.rj.modelgen.llm.state.ModelInterfaceStateMachine;
@@ -40,48 +39,22 @@ public class InsertSyntheticBpmnComponents extends InsertSyntheticComponents<Bpm
                                 return outboundSignal(getSuccessSignalId()).mono();
                             }
 
-                            // Use the full IR as a single subproblem when adding new nodes or if impact analysis res is malformed
-                            if (shouldUseFullIr()) {
-                                setupSingleSubproblemContext();
-                                return outboundSignal(BpmnGenerationSignals.CopilotAddNodesRequired.toString()).mono();
-                            }
-
-                            return outboundSignal(BpmnGenerationSignals.CopilotDataInitialized.toString()).mono();
+                            setupSingleSubproblemContext();
+                            return outboundSignal(BpmnGenerationSignals.CopilotEditRequired.toString()).mono();
                         })
                         .orElse(this::error));
-    }
-
-    private boolean shouldUseFullIr() {
-        final Object raw = getPayload().getOrElse(MultiLevelModelStandardPayloadData.ImpactAnalysis, (Object) null);
-        if (raw == null) {
-            LOG.warn("No impact analysis result available in copilot mode so using complete IR model");
-            return true;
-        }
-
-        try {
-            final ImpactAnalysisResult impact = raw instanceof ImpactAnalysisResult res
-                    ? res
-                    : ImpactAnalysisResult.fromJson(raw.toString());
-            return impact.isAddNodes();
-        } catch (Exception e) {
-            LOG.warn("Failed to parse impact analysis result in copilot mode so using complete IR model");
-            return true;
-        }
     }
 
     private void setupSingleSubproblemContext() {
         final String fullIr = getPayload().getOrElse(
                 MultiLevelModelStandardPayloadData.SerializedReverseRender, (String) null);
 
-        getPayload().put(SubproblemDecompositionPayloadData.CurrentSubproblem, 0);
-        getPayload().put(SubproblemDecompositionPayloadData.SubproblemCount, 1);
-
         if (fullIr != null) {
             final String requestKey = "%s-%d".formatted(SubproblemDecompositionPayloadData.SubproblemRequestContent, 0);
             getPayload().put(requestKey, fullIr);
         }
 
-        LOG.info("addNodes required: bypassing subproblem decomposition, sending full IR to detail-level stage as single subproblem");
+        LOG.info("Copilot mode: sending the full IR to the detail-level stage as a single subproblem");
     }
 
     @Override

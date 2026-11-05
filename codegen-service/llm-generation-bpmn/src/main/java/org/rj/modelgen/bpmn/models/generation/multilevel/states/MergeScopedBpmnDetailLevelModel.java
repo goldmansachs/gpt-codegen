@@ -1,5 +1,6 @@
 package org.rj.modelgen.bpmn.models.generation.multilevel.states;
 
+import org.rj.modelgen.bpmn.intrep.model.BoundaryEventAttachment;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementConnection;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
@@ -85,6 +86,7 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
                 }
             }
         }
+        routeFlatNewNodesToSubModels(originalModel, generatedNodesById, generatedSubModelNodes);
 
         String originalCommentary = generatedModel.getCommentary();
         generatedModel.setCommentary(null);
@@ -100,7 +102,11 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         }
 
         // Merge main process nodes
-        List<ElementNode> mergedNodes = mergeNodeLists(originalModel.getNodes(), generatedNodesById, removeIds, generatedSubModelNodes);
+        Set<String> originalSubModelNodeIds = !originalModel.hasSubModels() ? Set.of() : originalModel.getSubModels().stream()
+                .flatMap(sub -> sub.getNodes().stream())
+                .map(ElementNode::getId)
+                .collect(Collectors.toSet());
+        List<ElementNode> mergedNodes = mergeNodeLists(originalModel.getNodes(), generatedNodesById, removeIds, generatedSubModelNodes, originalSubModelNodeIds);
         int restoredCount = (int) mergedNodes.stream()
                 .filter(node -> !generatedNodesById.containsKey(node.getId()))
                 .count();
@@ -177,7 +183,7 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         clearScopingData();
     }
 
-    private List<ElementNode> mergeNodeLists(List<ElementNode> originalNodes, Map<String, ElementNode> generatedNodesById, Set<String> removeIds, Map<String, List<ElementNode>> generatedSubModelNodes) {
+    private List<ElementNode> mergeNodeLists(List<ElementNode> originalNodes, Map<String, ElementNode> generatedNodesById, Set<String> removeIds, Map<String, List<ElementNode>> generatedSubModelNodes, Set<String> originalSubModelNodeIds) {
         List<ElementNode> mergedNodes = new ArrayList<>();
         Set<String> processedIds = new HashSet<>();
 
@@ -191,6 +197,7 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         for (ElementNode generatedNode : generatedNodesById.values()) {
             if (!processedIds.contains(generatedNode.getId())
                     && !removeIds.contains(generatedNode.getId())
+                    && !originalSubModelNodeIds.contains(generatedNode.getId())
                     && !isInAnyGeneratedSubModel(generatedNode.getId(), generatedSubModelNodes)) {
                 mergedNodes.add(generatedNode);
                 processedIds.add(generatedNode.getId());
@@ -206,6 +213,49 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         }
 
         return mergedNodes;
+    }
+
+    // A node added inside an existing subprocess can come back without its subprocess. Sequence flows cannot cross a
+    // subprocess boundary, so a new node linked to a subprocess's nodes, directly or through other new nodes, belongs to it.
+    private void routeFlatNewNodesToSubModels(BpmnIntermediateModel originalModel, Map<String, ElementNode> generatedNodesById,
+                                              Map<String, List<ElementNode>> generatedSubModelNodes) {
+        if (!originalModel.hasSubModels()) return;
+
+        Set<String> originalIds = originalModel.getAllNodesRecursive().map(ElementNode::getId).collect(Collectors.toSet());
+        Map<String, Set<String>> linkedIds = new HashMap<>();
+        for (ElementNode node : generatedNodesById.values()) {
+            for (String targetId : connectionTargets(node)) {
+                linkedIds.computeIfAbsent(node.getId(), id -> new LinkedHashSet<>()).add(targetId);
+                linkedIds.computeIfAbsent(targetId, id -> new LinkedHashSet<>()).add(node.getId());
+            }
+        }
+
+        for (BpmnIntermediateModel sub : originalModel.getSubModels()) {
+            String subId = sub.getSubProcessConfig() != null ? sub.getSubProcessConfig().getSubProcessId() : null;
+            if (subId == null) continue;
+            Deque<String> toVisit = sub.getNodes().stream().map(ElementNode::getId).collect(Collectors.toCollection(ArrayDeque::new));
+            while (!toVisit.isEmpty()) {
+                for (String linkedId : linkedIds.getOrDefault(toVisit.pop(), Set.of())) {
+                    ElementNode newNode = generatedNodesById.get(linkedId);
+                    if (newNode == null || originalIds.contains(linkedId) || isInAnyGeneratedSubModel(linkedId, generatedSubModelNodes)) continue;
+                    generatedSubModelNodes.computeIfAbsent(subId, id -> new ArrayList<>()).add(newNode);
+                    toVisit.push(linkedId);
+                    LOG.info("New node '{}' ({}) was returned without its subprocess; placing it in subprocess '{}' by its connections", newNode.getName(), newNode.getId(), subId);
+                }
+            }
+        }
+    }
+
+    private static Set<String> connectionTargets(ElementNode node) {
+        Set<String> targets = new HashSet<>();
+        if (node.getConnectedTo() != null) node.getConnectedTo().forEach(conn -> targets.add(conn.getTargetNode()));
+        if (node.getEvents() != null) {
+            for (BoundaryEventAttachment event : node.getEvents()) {
+                if (event.getConnectedTo() != null) event.getConnectedTo().forEach(conn -> targets.add(conn.getTargetNode()));
+            }
+        }
+        targets.remove(null);
+        return targets;
     }
 
     private boolean isInAnyGeneratedSubModel(String nodeId, Map<String, List<ElementNode>> generatedSubModelNodes) {

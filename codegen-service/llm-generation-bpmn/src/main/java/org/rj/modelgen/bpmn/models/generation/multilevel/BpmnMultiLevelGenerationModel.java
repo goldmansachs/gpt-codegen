@@ -52,6 +52,7 @@ import org.rj.modelgen.llm.statemodel.signals.common.StandardSignals;
 import org.rj.modelgen.llm.statemodel.states.common.PrepareAndSubmitLlmGenericRequest;
 import org.rj.modelgen.llm.subproblem.config.SubproblemDecompositionConfig;
 import org.rj.modelgen.llm.subproblem.config.SubproblemParallelExecutor;
+import org.rj.modelgen.llm.subproblem.data.SubproblemDecompositionPayloadData;
 import org.rj.modelgen.llm.subproblem.data.SubproblemDecompositionSignals;
 import org.rj.modelgen.bpmn.models.generation.base.signals.*;
 import reactor.core.publisher.Mono;
@@ -170,6 +171,11 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
 
         BpmnGenerationModelInputPayload input = new BpmnGenerationModelInputPayload(sessionId, request, canvasModel);
         if (data != null) input.putAll(data);
+        if (!isSubModel() && canvasModel != null) {
+            // Set before the first state runs: progress tracking pairs a stage's start and end by subproblem id, so switching it mid-run leaves that stage open
+            input.put(SubproblemDecompositionPayloadData.CurrentSubproblem, 0);
+            input.put(SubproblemDecompositionPayloadData.SubproblemCount, 1);
+        }
 
         final Mono<org.rj.modelgen.llm.state.ModelInterfaceExecutionResult> execution = isSubModel()
                 ? this.execute(initialState, StandardSignals.SUCCESS, input)
@@ -187,7 +193,6 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 (customization, data) -> interceptGenerationEntrypoints(customization),
                 (customization, data) -> evaluateImpactAnalysisRouting(customization),
                 (customization, data) -> bpmnSanitizingPrePassRouting(customization, contextProvider, promptGenerator, componentLibrary),
-                BpmnMultiLevelGenerationModel::evaluateSubproblemImpact,
                 (customization, data) -> initializeBpmnPayload(customization, contextProvider, promptGenerator, componentLibrary),
                 (customization, data) -> initializeBpmnData(customization, data, componentLibrary, globalVariableLibrary, options),
                 (customization, data) -> preProcessingInsertSyntheticComponents(customization, data, options),
@@ -214,18 +219,6 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
 
         return customization
                 .withReplacedState(initialValidation, MultiLevelGenerationModelStates.InitialValidateDetailLevel.toString());
-    }
-
-    private static ModelInterfaceStateMachineCustomization evaluateSubproblemImpact(ModelInterfaceStateMachineCustomization customization, ModelCustomizationData modelData) {
-        final var bpmnEvaluateSubproblemImpact = new EvaluateBpmnSubproblemImpact()
-                .withOverriddenId(BpmnAdditionalModelStates.EvaluateSubproblemImpact);
-
-        return customization
-                .withNewState(bpmnEvaluateSubproblemImpact)
-                .withRemovedRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.ParallelReverseRenderSubproblemExecution.toString(), SubproblemDecompositionSignals.BypassParallelExecution.toString(), BpmnAdditionalModelStates.InitialBpmnDetailLevelValidation.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.ParallelReverseRenderSubproblemExecution.toString(), SubproblemDecompositionSignals.BypassParallelExecution.toString(), BpmnAdditionalModelStates.EvaluateSubproblemImpact.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateSubproblemImpact.toString(), StandardSignals.SUCCESS.toString(), BpmnAdditionalModelStates.InitialBpmnDetailLevelValidation.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateSubproblemImpact.toString(), StandardSignals.SKIPPED.toString(), MultiLevelGenerationModelStates.CombineSubproblems.toString()));
     }
 
     // Creates ExecuteImpactAnalysis and EvaluateImpactAnalysis states and wires their core connection.
@@ -261,13 +254,13 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.ReverseRender.toString(), StandardSignals.SKIPPED, BpmnAdditionalModelStates.ExecuteImpactAnalysis.toString()));
     }
 
-    // Routes EvaluateImpactAnalysis signals: early exit for non-generation else sanitize request
-    private static ModelInterfaceStateMachineCustomization evaluateImpactAnalysisRouting(ModelInterfaceStateMachineCustomization customization) {
+    // Routes EvaluateImpactAnalysis signals: early exit for non-generation; a fresh generation sanitizes the request, while a copilot edit keeps the user's own request
+    static ModelInterfaceStateMachineCustomization evaluateImpactAnalysisRouting(ModelInterfaceStateMachineCustomization customization) {
         return customization
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), BpmnGenerationSignals.NoGenerationRequired.toString(), MultiLevelGenerationModelStates.Complete.toString()))
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), BpmnGenerationSignals.InitialGenerationRequired.toString(), MultiLevelGenerationModelStates.SanitizingPrePass.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), StandardSignals.SUCCESS, MultiLevelGenerationModelStates.SanitizingPrePass.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), StandardSignals.SKIPPED, MultiLevelGenerationModelStates.SanitizingPrePass.toString()));
+                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), StandardSignals.SUCCESS, BpmnAdditionalModelStates.InitializeBpmnPayload.toString()))
+                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.EvaluateImpactAnalysis.toString(), StandardSignals.SKIPPED, BpmnAdditionalModelStates.InitializeBpmnData.toString()));
     }
 
     private static ModelInterfaceStateMachineCustomization bpmnSanitizingPrePassRouting(ModelInterfaceStateMachineCustomization customization,
@@ -279,12 +272,7 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 .withOverriddenId(MultiLevelGenerationModelStates.SanitizingPrePass);
 
         return customization
-                .withReplacedState(bpmnSanitizingPrePass, MultiLevelGenerationModelStates.SanitizingPrePass.toString())
-                .withRemovedRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.SanitizingPrePass.toString(), StandardSignals.SUCCESS, MultiLevelGenerationModelStates.PreProcessing.toString()))
-                .withRemovedRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.SanitizingPrePass.toString(), StandardSignals.SKIPPED, MultiLevelGenerationModelStates.PreProcessing.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.SanitizingPrePass.toString(), BpmnGenerationSignals.InitialGenerationRequired.toString(), MultiLevelGenerationModelStates.PreProcessing.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.SanitizingPrePass.toString(), StandardSignals.SUCCESS, BpmnAdditionalModelStates.InitializeBpmnPayload.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(MultiLevelGenerationModelStates.SanitizingPrePass.toString(), StandardSignals.SKIPPED, BpmnAdditionalModelStates.InitializeBpmnData.toString()));
+                .withReplacedState(bpmnSanitizingPrePass, MultiLevelGenerationModelStates.SanitizingPrePass.toString());
     }
 
     private static ModelInterfaceStateMachineCustomization initializeBpmnPayload(ModelInterfaceStateMachineCustomization customization, ContextProvider contextProvider,
@@ -325,8 +313,7 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
 
         return customization
                 .withNewStateInsertedAfter(insertSyntheticComponents, BpmnAdditionalModelStates.InitializeBpmnData.toString())
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.InsertSyntheticComponents.toString(), BpmnGenerationSignals.CopilotDataInitialized.toString(), MultiLevelGenerationModelStates.GenerateReverseRenderSubproblems.toString()))
-                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.InsertSyntheticComponents.toString(), BpmnGenerationSignals.CopilotAddNodesRequired.toString(), BpmnAdditionalModelStates.InitialBpmnDetailLevelValidation.toString()));
+                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.InsertSyntheticComponents.toString(), BpmnGenerationSignals.CopilotEditRequired.toString(), BpmnAdditionalModelStates.InitialBpmnDetailLevelValidation.toString()));
     }
 
     private static ModelInterfaceStateMachineCustomization processHighLevelModelDataForDetailLevelGeneration(ModelInterfaceStateMachineCustomization customization, ModelCustomizationData modelData, BpmnGlobalVariableLibrary globalVariableLibrary) {

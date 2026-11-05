@@ -13,6 +13,5 @@ public enum BpmnGenerationSignals {
     GenerateBpmnXmlFromLlmResponse,
     ValidateBpmnXml,
     CompleteGeneration,
-    CopilotDataInitialized,
-    CopilotAddNodesRequired
+    CopilotEditRequired
 }
