@@ -15,14 +15,9 @@ public class UIGenerationModelInputPayload extends ModelInterfaceInputPayload {
     public static final String UI_OUTPUT = "uiOutput";
     public static final String IMPACT_ANALYSIS = "impactAnalysis";
     public static final String FORMAL_ANALYSIS = "formalAnalysis";
-    public static final String PROMPT_HISTORY = "promptHistory";
     public static final String EXTERNAL_DATA_SUPPORTED = "externalDataSupported";
 
-    /**
-     * Prior turns of this session, as alternating user request and assistant commentary, supplied
-     * by the consumer. Distinct from {@link #PROMPT_HISTORY}, which carries user prompts only and
-     * is shared with other generation domains - the two formats are not interchangeable.
-     */
+    /** Prior turns of this session, as alternating user request and assistant reply, supplied by the consumer. */
     public static final String CONVERSATION_HISTORY = "conversationHistory";
 
     /**
@@ -103,14 +98,6 @@ public class UIGenerationModelInputPayload extends ModelInterfaceInputPayload {
 
     public void setFormalAnalysis(String formalAnalysis) {
         put(FORMAL_ANALYSIS, formalAnalysis);
-    }
-
-    public String getPromptHistory() {
-        return get(PROMPT_HISTORY);
-    }
-
-    public void setPromptHistory(String promptHistory) {
-        put(PROMPT_HISTORY, promptHistory);
     }
 
     public String getConversationHistory() {

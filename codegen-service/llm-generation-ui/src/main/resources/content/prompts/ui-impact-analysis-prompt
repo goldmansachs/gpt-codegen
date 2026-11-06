@@ -43,12 +43,6 @@ Two rules about this history:
 ${conversationHistory}
 ```
 
-<#elseif promptHistory?? && promptHistory?has_content>
-Below is the history of previous user prompts in this session, in chronological order, provided for context only. Use it to understand the user's evolving intent and to disambiguate the CURRENT request (e.g. resolving pronouns like "it"/"that", follow-up questions like "why?"/"and then?", or clarifications that answer a question you asked in a previous turn). Do NOT re-act on prior prompts - only the CURRENT request below should drive your decision.
-```
-${promptHistory}
-```
-
 </#if>
 The user's CURRENT request is:
 ```
