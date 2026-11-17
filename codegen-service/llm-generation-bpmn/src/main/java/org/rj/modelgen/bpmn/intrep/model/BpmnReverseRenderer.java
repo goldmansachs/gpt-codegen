@@ -4,24 +4,27 @@ import org.camunda.bpm.model.bpmn.BpmnModelInstance;
 import org.camunda.bpm.model.bpmn.instance.*;
 import org.camunda.bpm.model.xml.instance.DomElement;
 import org.camunda.bpm.model.xml.instance.ModelElementInstance;
+import org.rj.modelgen.bpmn.component.BpmnComponent;
 import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibrary;
 import org.rj.modelgen.bpmn.intrep.model.rendering.boundaryevents.*;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.ReverseRenderSnapshotRecorder;
+import org.rj.modelgen.bpmn.models.generation.validation.BpmnScriptUtils;
+import org.rj.modelgen.bpmn.models.generation.validation.GeneratedOutputMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static org.camunda.bpm.model.bpmn.impl.BpmnModelConstants.ACTIVITI_NS;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.Namespaces.DEFAULT_NAMESPACE_URI;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.*;
-import static org.rj.modelgen.bpmn.generation.BpmnConstants.MultiInstanceConstants.*;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_CALL_NODE;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_DESCRIPTION;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_ID;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_NAME;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.EVENT_DEFINITION_ID;
 import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.extractAttributeValue;
 
 public class BpmnReverseRenderer {
@@ -94,6 +97,8 @@ public class BpmnReverseRenderer {
         // Re-attach boundary events to their parent activity nodes (including subprocess nodes)
         attachBoundaryEvents(intermediateModel, boundaryEvents);
 
+        GeneratedOutputMapper.apply(intermediateModel, componentLibrary, globalVariableLibrary);
+        intermediateModel.setReverseRenderSnapshot(ReverseRenderSnapshotRecorder.record(inputModel, intermediateModel));
         return intermediateModel;
     }
 
@@ -194,23 +199,7 @@ public class BpmnReverseRenderer {
         }
 
         // Extract multi-instance loop characteristics from the SubProcess element
-        LoopCharacteristics loop = subProcess.getLoopCharacteristics();
-        if (loop instanceof MultiInstanceLoopCharacteristics miLoop) {
-            DomElement miDom = miLoop.getDomElement();
-            IterationConfig iterConfig = new IterationConfig();
-            iterConfig.setList(extractAttributeValue(miDom, ACTIVITI_NS, MULTI_INSTANCE_COLLECTION));
-            iterConfig.setItemInList(extractAttributeValue(miDom, ACTIVITI_NS, MULTI_INSTANCE_ELEMENT_VARIABLE));
-            iterConfig.setItemLabel(extractAttributeValue(miDom, namespace, MULTI_INSTANCE_DISPLAY_LABEL));
-
-            CompletionCondition cc = miLoop.getCompletionCondition();
-            if (cc != null && cc.getTextContent() != null && !cc.getTextContent().isBlank()) {
-                iterConfig.setCompletionCondition(cc.getTextContent());
-            }
-
-            if (iterConfig.isConfigured()) {
-                config.setIterationConfig(iterConfig);
-            }
-        }
+        IterationConfig.extractFrom(subProcess.getLoopCharacteristics(), namespace).ifPresent(config::setIterationConfig);
 
         subModel.setSubProcessConfig(config);
 
@@ -325,6 +314,15 @@ public class BpmnReverseRenderer {
                 .ifPresentOrElse(
                         type -> type.extractInputs(boundaryEvent, inputs),
                         () -> LOG.warn("No input extractor for boundary event type '{}'", attachment.getEventType()));
+        for (EventDefinition ed : boundaryEvent.getEventDefinitions()) {
+            if (ed.getId() != null) {
+                inputs.add(ElementNodeInput.createConstant(EVENT_DEFINITION_ID, ed.getId()));
+            }
+        }
+        var definitions = componentLibrary.getComponentByName(attachment.getEventType())
+                .map(BpmnComponent::getRequiredInputs)
+                .orElse(null);
+        BpmnScriptUtils.formatInputs(inputs, definitions, componentLibrary, globalVariableLibrary);
         attachment.setInputs(inputs);
         return attachment;
     }

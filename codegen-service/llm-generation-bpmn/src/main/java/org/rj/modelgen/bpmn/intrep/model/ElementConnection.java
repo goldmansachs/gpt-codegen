@@ -1,5 +1,6 @@
 package org.rj.modelgen.bpmn.intrep.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.rj.modelgen.llm.intrep.graph.GraphConnection;
 
@@ -42,10 +43,13 @@ public class ElementConnection implements GraphConnection<String> {
         this.description = description;
     }
 
+    // Not LLM-visible; restored from the reverse-render snapshot during render preparation.
+    @JsonIgnore
     public String getSequenceFlowId() {
         return sequenceFlowId;
     }
 
+    @JsonIgnore
     public void setSequenceFlowId(String sequenceFlowId) {
         this.sequenceFlowId = sequenceFlowId;
     }

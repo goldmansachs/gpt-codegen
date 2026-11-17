@@ -6,6 +6,7 @@ import org.rj.modelgen.bpmn.generation.BpmnModelGenerationFunction;
 import org.rj.modelgen.bpmn.generation.render.BpmnOriginalCanvas;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.BpmnReverseRenderSnapshot;
 import org.rj.modelgen.bpmn.models.generation.multilevel.BpmnMultiLevelGenerationModel;
 import org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelModelStandardPayloadData;
 import org.rj.modelgen.llm.state.ModelInterfaceStateMachine;
@@ -32,6 +33,8 @@ public class BpmnGenerateModelFromIntermediateModel extends GenerateModelFromInt
         final BpmnOriginalCanvas canvas = getPayload().get(MultiLevelModelStandardPayloadData.OriginalCanvasLayout);
         final BpmnComponentLibrary componentLibrary = ((BpmnMultiLevelGenerationModel) executionModel).getComponentLibrary();
 
-        return bpmnModelGenerationFunction.generateModel(intermediateModel, componentLibrary, canvas);
+        final BpmnReverseRenderSnapshot snapshot = getPayload().get(MultiLevelModelStandardPayloadData.ReverseRenderSnapshot);
+
+        return bpmnModelGenerationFunction.generateModel(intermediateModel, componentLibrary, canvas, snapshot);
     }
 }

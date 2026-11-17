@@ -46,6 +46,7 @@ public class PrepareBpmnMLDetailLevelModelGenerationRequest<TComponentLibrary ex
             substitutions.add(new PromptSubstitution(BpmnPromptPlaceholders.GLOBAL_VARIABLES_USED_IN_HL_MODEL, getGlobalVariableLibrary().defaultSerialize()));
         }
 
+
         addPayloadSubstitutionIfPresent(substitutions, MultiLevelModelStandardPayloadData.ScopedDetailLevelModel);
         addPayloadSubstitutionIfPresent(substitutions, MultiLevelModelStandardPayloadData.ImpactAnalysisMaskingInstructions);
 

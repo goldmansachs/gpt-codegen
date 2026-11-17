@@ -4,6 +4,7 @@ import org.camunda.bpm.model.bpmn.Bpmn;
 import org.camunda.bpm.model.bpmn.BpmnModelInstance;
 import org.camunda.bpm.model.bpmn.instance.BaseElement;
 import org.camunda.bpm.model.bpmn.instance.ExtensionElements;
+import org.camunda.bpm.model.bpmn.instance.ScriptTask;
 import org.camunda.bpm.model.bpmn.instance.ServiceTask;
 import org.camunda.bpm.model.xml.instance.DomDocument;
 import org.camunda.bpm.model.xml.instance.DomElement;
@@ -72,6 +73,36 @@ class EntryExitScriptRenderingTest {
 
         assertEquals(ENTRY_SCRIPT, node.findInput("entryScript").map(ElementNodeInput::getValue).orElse(null));
         assertEquals(EXIT_SCRIPT, node.findInput("exitScript").map(ElementNodeInput::getValue).orElse(null));
+    }
+
+    @Test
+    void reverseRender_extractsRetryCycleFromItsExtensionElement() {
+        BpmnModelInstance model = Bpmn.createExecutableProcess("process")
+                .startEvent("start")
+                .scriptTask("task1").name("Task 1").scriptFormat("groovy").scriptText("payload.x = 1")
+                .endEvent("end")
+                .done();
+        ScriptTask task = model.getModelElementById("task1");
+        ExtensionElements extensionElements = model.newInstance(ExtensionElements.class);
+        task.setExtensionElements(extensionElements);
+        DomElement retry = extensionElements.getDomElement().getDocument().createElement("http://www.camunda.com/fox", "failedJobRetryTimeCycle");
+        retry.setTextContent("R5/PT10M");
+        extensionElements.getDomElement().appendChild(retry);
+
+        ElementNode node = ElementNode.fromFlowNode(task, new BpmnModelAssets(), NAMESPACE,
+                BpmnComponentLibrary.defaultLibrary(), BpmnGlobalVariableLibrary.empty());
+
+        assertEquals("R5/PT10M", node.findInput("retryCycle").map(ElementNodeInput::getValue).orElse(null));
+    }
+
+    @Test
+    void reverseRender_noRetryCycleElement_producesNoRetryCycleInput() {
+        ServiceTask task = serviceTaskModel().getModelElementById("task1");
+
+        ElementNode node = ElementNode.fromFlowNode(task, new BpmnModelAssets(), NAMESPACE,
+                BpmnComponentLibrary.defaultLibrary(), BpmnGlobalVariableLibrary.empty());
+
+        assertTrue(node.findInput("retryCycle").isEmpty());
     }
 
     @Test

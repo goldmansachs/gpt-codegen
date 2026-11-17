@@ -238,8 +238,16 @@ RULES FOR THE DETAILED MODEL GENERATION
    d. Maintain connectivity: all nodes (except processConfig node and event subProcess nodes with triggeredByEvent=true) must be reachable from startEvent and lead to at least one endEvent. Embedded subProcess nodes (triggeredByEvent=false) ARE part of the main flow and must be connected.
 </#if>
 
+<#if isCopilotMode>
+   Editing existing nodes:
+   - Change only what the request needs. For existing nodes, copy every other input, connection, boundary event, name and description exactly as given, even where it does not follow the rules below. Existing scripts may use unusual formatting, omit semicolons or read values in ways new code would not - keep them as they are.
+   - An existing node keeps exactly the inputs it has: do not add inputs the node does not already have, including inputs the component library marks mandatory, unless the request needs them.
+   - Do not fix problems that existing nodes already had unless the user asks, and do not mention them in your commentary.
+   - When the request changes an existing node's type (for example a user task into a service task), keep its id and connections, and keep the inputs the new type still supports.
+
+</#if>
 2. Input resolution
-   a. For every node use only inputs listed in that component's requiredInputs (include all mandatory; optional only if clearly beneficial and resolvable).
+   a. For every node use only inputs listed in that component's requiredInputs (<#if isCopilotMode>include all mandatory for new nodes<#else>include all mandatory</#if>; optional only if clearly beneficial and resolvable).
        - This rule applies recursively: within each input, all mandatory properties (and their nested mandatory properties) MUST also be provided.
        - Optional properties at any nesting level should only be included if clearly beneficial and resolvable.
    b. Inputs MUST follow the detail-level JSON schema `elementInput` which is an object with exactly one of two valid shapes:
@@ -296,13 +304,15 @@ RULES FOR THE DETAILED MODEL GENERATION
    c. To read a variable: use getVariable('keyName')
       - Use this to reference any variable available in the shared state, whether it was set by a previous node using setVariable() or provided in the starting payload.
       - keyName is the name of the variable to read. It is NEVER prefixed with a node ID.
-      - To access a subfield of an object variable, use dot notation after the variable name: getVariable('keyName.subfield')
+      - To access a subfield of an object variable, use dot notation after the variable name: getVariable('keyName.subfield'). List elements are addressed with an index: getVariable('items[0].status'), getVariable('items[-1].status').
       - Example: getVariable('reasonCode') reads the reason code variable from the shared state.
+      - Optionally, a second argument names the node that set the value: getVariable('keyName', 'NodeId'). It is only needed when the value is set in a way other than setVariable() in an earlier node (e.g. updated in place, or inside a subprocess). Keep it when copying existing code; otherwise omit it.
       - Note: automatically generated outputs (e.g reasonCode, statusCode, result) are ONLY available to the node directly after the producing node, and to the producing node's own exitScript (which runs after that node's work completes). To use them beyond that, store the value using setVariable() inside the producing node's own exitScript.
       - IMPORTANT: always reference generated outputs by their name as listed in the component definition (e.g., getVariable('reasonCode')). Do NOT prefix with the producing node's ID (e.g., do NOT use getVariable('taskId.reasonCode')).
    d. For reads and writes, never reference the payload object directly (e.g., do NOT use payload.keyName), instead just use getVariable() and setVariable() as described above.
-   e. DO NOT perform any computations, transformations, or logic inside getVariable() or setVariable() calls.  These calls should only read or write variables directly.
-   f. DO NOT use getVariable() inside setVariable() or vice versa. Use intermediate variables in scripts if needed.
+      - To write a subfield or list element, give its full path: setVariable('order.status', 'SHIPPED', 'String'), setVariable('items[-1].status', 'DONE', 'String').
+      - To call a method on a stored object or list, call it on the value that getVariable() returns: getVariable('order').remove('draft'), getVariable('items') << newItem, getVariable('order').put('id', 1).
+   e. DO NOT perform any computations, transformations, or logic inside the variable name passed to getVariable() or setVariable(); the name is only a path. The value passed to setVariable() can be any expression, including getVariable() calls (e.g. setVariable('total', getVariable('total') + 1, 'Integer')).
 
 5. Global variable access API
     a. Global variables are predefined utility functions or constants available for use in scripts and expressions.
@@ -379,7 +389,7 @@ CODE GENERATION & SCRIPTING INSTRUCTIONS
       - WRONG: getVariable('myTaskNode.reasonCode'), getVariable('scriptTask1.statusCode')
       - This applies to ALL variables: generated outputs, starting payload variables, and variables stored via setVariable().
    b. If need to write to the shared variable map: use setVariable('keyName', 'value', 'String');
-   c. DO NOT wrap getVariable and setVariable calls with interpolation syntax (e.g., do NOT use "${'$'}{getVariable('keyName')}"). Instead, just call getVariable() and setVariable() directly in scripts or expressions.
+   c. In statements, call getVariable() and setVariable() directly - do NOT wrap them with interpolation syntax (e.g. do NOT write ${'$'}{getVariable('keyName')} as a statement). Inside a string literal, interpolate the read as usual in Groovy: "Total: ${'$'}{getVariable('total')}".
    d. If need to read a variable that was set on the same node, use local variables within the script.
    e. If need to throw exception use: throw(errorMessage);
    f. Scripts should be concise but complete. Group related logic in a single script rather than creating separate nodes for each command.
@@ -387,7 +397,7 @@ CODE GENERATION & SCRIPTING INSTRUCTIONS
    h. Scripts MUST be properly formatted with correct indentation and structure:
       - Use `\n` for newlines between statements and after opening braces `{`
       - Use `\t` or 4 spaces for each indentation level
-      - Every statement must end with a semicolon
+      - In new scripts, end every statement with a semicolon
       - Control flow blocks (if/else, for, while) MUST be multi-line with proper indentation:
         ```
         if (condition) {\n\tstatement1;\n\tstatement2;\n}
@@ -402,7 +412,7 @@ CODE GENERATION & SCRIPTING INSTRUCTIONS
         list.each { item ->\n\tif (item > 5) {\n\t\tprintln(item);\n\t}\n}  // Complex: multi-line required
         ```
       - Do NOT collapse or strip whitespace - preserve all indentation and line breaks explicitly
-   i. Script should not return any values with `return` statement.  Instead, write any outputs to the shared state using setVariable().
+   i. Script task scripts and entry/exit scripts should not return values with a `return` statement; write outputs to the shared state using setVariable() instead. Scripts that build a request body (e.g. inputScript) do return it.
    j. Use global variables to leverage built-in functionalities and values where applicable.
    k. Do not import any external libraries.  Use only built-in Groovy functions.
    l. Prefer basic string operations (contains, replace, split, toLowerCase) before regex.
@@ -434,15 +444,15 @@ If you cannot fix the issues, return the phrase "CANNOT_APPLY_CHANGES: (REASON)"
 Please fix the validation issues listed above and return a JSON containing ONLY the fixed error nodes plus any nodes (upstream or downstream) whose connections had to change as a result. If you replace a node with new nodes, you MUST also include the upstream nodes with their connectedTo updated to point to the replacement. Return ONLY the JSON and no other text. Preserve the "commentary" field exactly as it was. All other nodes will be merged back automatically. DO NOT return the entire model. DO NOT return empty list of nodes.
 <#elseif isScopedCopilot && !isRetry>
 Return one of two possible responses:
-1. The JSON complying to the schema above containing ONLY the affected nodes (modified and/or newly added). Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you changed (e.g. "Done! I've updated the notification step to use email instead of SMS."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. DO NOT return empty list of nodes.
+1. The JSON complying to the schema above containing ONLY the affected nodes (modified and/or newly added). Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you changed (e.g. "Done! I've updated the notification step to use email instead of SMS."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. Do NOT quote raw expression syntax (e.g. `getVariable('assignee')`, `setVariable('x', ...)`), script/rule bodies, auto-generated identifiers, `variableSource` tags, or ISO 8601 durations (say "1 day" instead of "P1D"); refer to a `getVariable`/`setVariable` reference as `payload.varName` and to variables by their bare name. If the request also asked to control the diagram's visual layout or positioning, mention that this isn't something you control - only the logical process structure. DO NOT return empty list of nodes.
 2. The phrase "CANNOT_APPLY_CHANGES: (REASON)" if you cannot apply the requested changes. Replace (REASON) with the reason(s) that you cannot apply the changes at this time.
 <#elseif isCopilotMode && !isRetry>
 Return one of two possible responses:
-1. The JSON complying to the schema above, if you successfully apply the requested changes. Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you did at a high level (e.g. "Done! I've created a loan approval process with risk evaluation and notification steps."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. Make sure the updated model preserves the existing structure and configuration while applying the requested changes, with all required inputs satisfied. DO NOT return empty list of nodes.
+1. The JSON complying to the schema above, if you successfully apply the requested changes. Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you did at a high level (e.g. "Done! I've created a loan approval process with risk evaluation and notification steps."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. Do NOT quote raw expression syntax (e.g. `getVariable('assignee')`, `setVariable('x', ...)`), script/rule bodies, auto-generated identifiers, `variableSource` tags, or ISO 8601 durations (say "1 day" instead of "P1D"); refer to a `getVariable`/`setVariable` reference as `payload.varName` and to variables by their bare name. If the request also asked to control the diagram's visual layout or positioning, mention that this isn't something you control - only the logical process structure. Make sure the updated model preserves the existing structure and configuration while applying the requested changes, with all required inputs satisfied. DO NOT return empty list of nodes.
 2. The phrase "CANNOT_APPLY_CHANGES: (REASON)" if you cannot apply the requested changes. Replace (REASON) with the reason(s) that you cannot apply the changes at this time.
 <#elseif !isRetry>
 Please return one of two possible responses:
-1. The JSON complying to the schema above. Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you built at a high level (e.g. "Done! I've created a loan approval process with risk evaluation and notification steps."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. Make sure all required inputs are satisfied and the model is valid. DO NOT return empty list of nodes.
+1. The JSON complying to the schema above. Return ONLY the JSON and no other text. Include a "commentary" field with a brief, conversational reply to the user summarising what you built at a high level (e.g. "Done! I've created a loan approval process with risk evaluation and notification steps."). Also mention any assumptions you made and any parts of the request that could not be implemented, with a brief explanation of why. Do NOT mention internal details such as node IDs, input wiring, validation fixes, retries, or schema structure. Do NOT quote raw expression syntax (e.g. `getVariable('assignee')`, `setVariable('x', ...)`), script/rule bodies, auto-generated identifiers, `variableSource` tags, or ISO 8601 durations (say "1 day" instead of "P1D"); refer to a `getVariable`/`setVariable` reference as `payload.varName` and to variables by their bare name. Make sure all required inputs are satisfied and the model is valid. DO NOT return empty list of nodes.
 2. The phrase "RETURN_TO_HIGH_LEVEL: (REASON)" if you cannot generate a valid model and need to regenerate from scratch. Replace (REASON) with the reason(s).
 <#else>
 Please fix the issues listed above and return the corrected JSON complying to the schema. Return ONLY the JSON and no other text. Preserve the "commentary" field exactly as it was in the original model. Make sure all required inputs are satisfied and the model is valid. DO NOT return empty list of nodes.

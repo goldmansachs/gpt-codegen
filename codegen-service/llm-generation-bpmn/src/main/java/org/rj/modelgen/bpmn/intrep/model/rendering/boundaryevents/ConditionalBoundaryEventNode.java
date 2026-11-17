@@ -14,6 +14,7 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.CONDITIONAL_BOUNDARY_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 
 public class ConditionalBoundaryEventNode extends AbstractBoundaryEventNode {
@@ -36,6 +37,7 @@ public class ConditionalBoundaryEventNode extends AbstractBoundaryEventNode {
             findInput(CONDITION_EXPRESSION).ifPresent(input -> {
                 var condition = modelInstance.newInstance(Condition.class);
                 condition.setTextContent(input.getValue());
+                markAsFormalExpression(condition.getDomElement());
                 conditionalEventDefinition.setCondition(condition);
             });
         }
@@ -50,6 +52,7 @@ public class ConditionalBoundaryEventNode extends AbstractBoundaryEventNode {
         event.findInput(CONDITION_EXPRESSION).ifPresent(input -> {
             var condition = modelInstance.newInstance(Condition.class);
             condition.setTextContent(input.getValue());
+            markAsFormalExpression(condition.getDomElement());
             conditionalDef.setCondition(condition);
         });
         boundaryEvent.addChildElement(conditionalDef);
@@ -61,7 +64,7 @@ public class ConditionalBoundaryEventNode extends AbstractBoundaryEventNode {
                 String conditionText = null;
 
                 if (condDef.getCondition() != null) {
-                    conditionText = condDef.getCondition().getTextContent();
+                    conditionText = condDef.getCondition().getRawTextContent();
                 } else {
                     conditionText = condDef.getDomElement().getChildElements().stream()
                             .filter(child -> CONDITION_EXPRESSION.equals(child.getLocalName()))

@@ -1,9 +1,11 @@
 package org.rj.modelgen.bpmn.models.generation.multilevel.states;
 
+import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.intrep.model.BoundaryEventAttachment;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementConnection;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.InputMetadataPreserver;
 import org.rj.modelgen.bpmn.models.generation.multilevel.data.ImpactAnalysisResult;
 import org.rj.modelgen.llm.intrep.IntermediateModelParser;
 import org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelModelStandardPayloadData;
@@ -18,14 +20,23 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.PROCESS_CONFIG;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.isStartEventType;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS;
 import static org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelModelStandardPayloadData.SerializedReverseRender;
 
 public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState implements CommonStateInterface {
 
     private static final Logger LOG = LoggerFactory.getLogger(MergeScopedBpmnDetailLevelModel.class);
+    private final BpmnComponentLibrary componentLibrary;
 
     public MergeScopedBpmnDetailLevelModel() {
+        this(new BpmnComponentLibrary());
+    }
+
+    public MergeScopedBpmnDetailLevelModel(BpmnComponentLibrary componentLibrary) {
         super(MergeScopedBpmnDetailLevelModel.class);
+        this.componentLibrary = Objects.requireNonNull(componentLibrary);
     }
 
     @Override
@@ -93,27 +104,33 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         getPayload().put(MultiLevelModelStandardPayloadData.ScopedDetailLevelModel, generatedModel.serialize());
         generatedModel.setCommentary(originalCommentary);
 
+        // removeNodeIds is the explicit authority on deletions; an unreturned affected node is restored unchanged -
+        // unless the edit left it unreachable (see removeUnreachableRestoredNodes), in which case it was implicitly replaced.
         Set<String> removeIds = new HashSet<>(impactAnalysis.getRemoveNodeIds());
-        for (String affectedId : impactAnalysis.getAffectedNodeIds()) {
-            if (!generatedNodesById.containsKey(affectedId)) {
-                removeIds.add(affectedId);
-                LOG.info("Affected node '{}' not returned by LLM during scoped retry — treating as implicitly removed/replaced", affectedId);
-            }
-        }
+        Set<String> affectedIds = new HashSet<>(impactAnalysis.getAffectedNodeIds());
+
+        restoreDroppedEventNames(originalModel, generatedNodesById.values());
 
         // Merge main process nodes
+        Set<String> processedIds = new HashSet<>();
         Set<String> originalSubModelNodeIds = !originalModel.hasSubModels() ? Set.of() : originalModel.getSubModels().stream()
                 .flatMap(sub -> sub.getNodes().stream())
                 .map(ElementNode::getId)
                 .collect(Collectors.toSet());
-        List<ElementNode> mergedNodes = mergeNodeLists(originalModel.getNodes(), generatedNodesById, removeIds, generatedSubModelNodes, originalSubModelNodeIds);
+        List<ElementNode> mainProcessCandidates = generatedNodesById.values().stream()
+                .filter(node -> !originalSubModelNodeIds.contains(node.getId()))
+                .filter(node -> !isInAnyGeneratedSubModel(node.getId(), generatedSubModelNodes))
+                .toList();
+        List<ElementNode> mergedNodes = mergeNodeLists(originalModel.getNodes(), generatedNodesById, removeIds, affectedIds, processedIds, mainProcessCandidates, "main process");
         int restoredCount = (int) mergedNodes.stream()
                 .filter(node -> !generatedNodesById.containsKey(node.getId()))
                 .count();
         generatedModel.setNodes(mergedNodes);
+        if (generatedModel.getSubProcessConfig() == null) {
+            generatedModel.setSubProcessConfig(originalModel.getSubProcessConfig());
+        }
 
         // Merge subModels
-        Set<String> processedIds = mergedNodes.stream().map(ElementNode::getId).collect(Collectors.toCollection(HashSet::new));
         List<BpmnIntermediateModel> mergedSubModels = new ArrayList<>();
         Set<String> processedSubIds = new HashSet<>();
 
@@ -127,27 +144,8 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
                 mergedSub.setSubProcessConfig(subModel.getSubProcessConfig());
                 mergedSub.setCommentary(subModel.getCommentary());
 
-                List<ElementNode> mergedSubNodes = new ArrayList<>();
-                for (ElementNode subNode : subModel.getNodes()) {
-                    String id = subNode.getId();
-                    if (removeIds.contains(id)) continue;
-                    mergedSubNodes.add(generatedNodesById.getOrDefault(id, subNode));
-                    processedIds.add(id);
-                }
-
-                if (subId != null && generatedSubModelNodes.containsKey(subId)) {
-                    for (ElementNode genNode : generatedSubModelNodes.get(subId)) {
-                        if (!processedIds.contains(genNode.getId()) && !removeIds.contains(genNode.getId())) {
-                            mergedSubNodes.add(genNode);
-                            processedIds.add(genNode.getId());
-                            LOG.info("Added new node '{}' ({}) to subprocess '{}'", genNode.getName(), genNode.getId(), subId);
-                        }
-                    }
-                }
-
-                if (!removeIds.isEmpty()) {
-                    sanitizeConnections(mergedSubNodes, removeIds);
-                }
+                List<ElementNode> subModelCandidates = generatedSubModelNodes.getOrDefault(subId, List.of());
+                List<ElementNode> mergedSubNodes = mergeNodeLists(subModel.getNodes(), generatedNodesById, removeIds, affectedIds, processedIds, subModelCandidates, "subprocess '" + subId + "'");
 
                 mergedSub.setNodes(mergedSubNodes);
                 mergedSubModels.add(mergedSub);
@@ -176,6 +174,13 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         LOG.info("Merge complete: {} unaffected nodes restored, {} affected from generation, {} removed. Final: {} nodes.",
                 restoredCount, generatedNodesById.size(), removeIds.size(), mergedNodes.size());
 
+        // A retry model can already have lost metadata; the imported baseline remains authoritative.
+        String sourceContent = getPayload().getOrElse(SerializedReverseRender, (String) null);
+        if (sourceContent != null && !sourceContent.isBlank()) {
+            BpmnIntermediateModel sourceModel = new IntermediateModelParser<>(BpmnIntermediateModel.class).parse(sourceContent)
+                    .orElseThrow(e -> new IllegalStateException("Could not parse source model for metadata preservation: " + e));
+            restoreSourceMetadata(sourceModel, generatedModel);
+        }
         // Store merged model and clear scoping data for a fresh cycle
         final String mergedModelContent = generatedModel.serialize();
         getPayload().put(MultiLevelModelStandardPayloadData.DetailLevelModel, mergedModelContent);
@@ -183,25 +188,45 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         clearScopingData();
     }
 
-    private List<ElementNode> mergeNodeLists(List<ElementNode> originalNodes, Map<String, ElementNode> generatedNodesById, Set<String> removeIds, Map<String, List<ElementNode>> generatedSubModelNodes, Set<String> originalSubModelNodeIds) {
+    private void restoreSourceMetadata(BpmnIntermediateModel sourceModel, BpmnIntermediateModel generatedModel) {
+        Map<String, ElementNode> originals = sourceModel.getAllNodesRecursive()
+                .collect(Collectors.toMap(ElementNode::getId, Function.identity(), (a, b) -> a));
+        generatedModel.getAllNodesRecursive().forEach(node -> {
+            ElementNode source = originals.get(node.getId());
+            if (source == null || !Objects.equals(source.getElementType(), node.getElementType())) {
+                InputMetadataPreserver.discard(node.getInputs(), componentLibrary);
+                return;
+            }
+            InputMetadataPreserver.restore(source.getInputs(), node.getInputs(), componentLibrary, node.getUniqueElementIdName());
+            if (source.getEvents() == null || node.getEvents() == null) return;
+            node.getEvents().forEach(event -> source.getEvents().stream()
+                    .filter(old -> Objects.equals(old.getId(), event.getId()) && Objects.equals(old.getEventType(), event.getEventType()))
+                    .findFirst().ifPresent(old -> InputMetadataPreserver.restore(old.getInputs(), event.getInputs(), componentLibrary, node.getUniqueElementIdName())));
+        });
+    }
+
+    // Shared by the main process and each subModel: restore unaffected nodes from originalNodes, adopt their
+    // regenerated counterparts, append newCandidates not already accounted for, then sanitize and prune. processedIds
+    // is shared across all calls for one merge so a node id is never added twice across scopes.
+    private List<ElementNode> mergeNodeLists(List<ElementNode> originalNodes, Map<String, ElementNode> generatedNodesById, Set<String> removeIds,
+                                             Set<String> affectedIds, Set<String> processedIds, Collection<ElementNode> newCandidates, String scopeLabel) {
         List<ElementNode> mergedNodes = new ArrayList<>();
-        Set<String> processedIds = new HashSet<>();
+        Set<String> restoredIds = new HashSet<>();
 
         for (ElementNode originalNode : originalNodes) {
             String id = originalNode.getId();
             if (removeIds.contains(id)) continue;
-            mergedNodes.add(generatedNodesById.getOrDefault(id, originalNode));
+            ElementNode merged = generatedNodesById.getOrDefault(id, originalNode);
+            if (merged == originalNode && affectedIds.contains(id)) restoredIds.add(id);
+            mergedNodes.add(merged);
             processedIds.add(id);
         }
 
-        for (ElementNode generatedNode : generatedNodesById.values()) {
-            if (!processedIds.contains(generatedNode.getId())
-                    && !removeIds.contains(generatedNode.getId())
-                    && !originalSubModelNodeIds.contains(generatedNode.getId())
-                    && !isInAnyGeneratedSubModel(generatedNode.getId(), generatedSubModelNodes)) {
-                mergedNodes.add(generatedNode);
-                processedIds.add(generatedNode.getId());
-                LOG.info("Added new main-process node '{}' ({})", generatedNode.getName(), generatedNode.getId());
+        for (ElementNode candidate : newCandidates) {
+            if (!processedIds.contains(candidate.getId()) && !removeIds.contains(candidate.getId())) {
+                mergedNodes.add(candidate);
+                processedIds.add(candidate.getId());
+                LOG.info("Added new node '{}' ({}) to {}", candidate.getName(), candidate.getId(), scopeLabel);
             }
         }
 
@@ -212,7 +237,68 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
             }
         }
 
+        removeUnreachableRestoredNodes(mergedNodes, restoredIds, processedIds);
+
         return mergedNodes;
+    }
+
+    // The LLM can implicitly replace an affected node under a new id without listing it in removeNodeIds; a restored
+    // node no longer reachable from a start event is such an orphan (with any chain behind it) and would fail graph validation.
+    private static void removeUnreachableRestoredNodes(List<ElementNode> mergedNodes, Set<String> restoredIds, Set<String> processedIds) {
+        if (restoredIds.isEmpty()) return;
+        Map<String, ElementNode> nodesById = mergedNodes.stream()
+                .filter(node -> node.getId() != null)
+                .collect(Collectors.toMap(ElementNode::getId, Function.identity(), (a, b) -> a));
+        Deque<String> toVisit = mergedNodes.stream()
+                .filter(node -> isStartEventType(node.getElementType()))
+                .map(ElementNode::getId)
+                .collect(Collectors.toCollection(ArrayDeque::new));
+        // Without a start event there is nothing to measure reachability from.
+        if (toVisit.isEmpty()) return;
+        Set<String> reachable = new HashSet<>(toVisit);
+        while (!toVisit.isEmpty()) {
+            ElementNode node = nodesById.get(toVisit.pop());
+            if (node == null) continue;
+            for (String targetId : flowTargets(node)) {
+                if (reachable.add(targetId)) toVisit.push(targetId);
+            }
+        }
+        Set<String> orphaned = mergedNodes.stream()
+                .filter(node -> restoredIds.contains(node.getId()))
+                .filter(node -> !reachable.contains(node.getId()))
+                .filter(node -> !PROCESS_CONFIG.equalsIgnoreCase(node.getElementType()) && !SUBPROCESS.equals(node.getElementType()))
+                .map(ElementNode::getId)
+                .collect(Collectors.toSet());
+        if (orphaned.isEmpty()) return;
+        LOG.warn("Dropping {} restored node(s) left unreachable by the edit (implicitly replaced, not explicitly removed): {}", orphaned.size(), orphaned);
+        mergedNodes.removeIf(node -> orphaned.contains(node.getId()));
+        processedIds.removeAll(orphaned);
+    }
+
+    // Boundary event flows leave from their host, so their targets are reachable through it.
+    private static List<String> flowTargets(ElementNode node) {
+        List<String> targets = new ArrayList<>();
+        Optional.ofNullable(node.getConnectedTo()).orElseGet(List::of).forEach(connection -> targets.add(connection.getTargetNode()));
+        Optional.ofNullable(node.getEvents()).orElseGet(List::of).forEach(event ->
+                Optional.ofNullable(event.getConnectedTo()).orElseGet(List::of).forEach(connection -> targets.add(connection.getTargetNode())));
+        return targets;
+    }
+
+    // The LLM may drop an unattached boundary/intermediate event's name when it echoes the node back unchanged.
+    private void restoreDroppedEventNames(BpmnIntermediateModel originalModel, Collection<ElementNode> generatedNodes) {
+        Map<String, ElementNode> originalById = originalModel.getAllNodesRecursive()
+                .collect(Collectors.toMap(ElementNode::getId, Function.identity(), (a, b) -> a));
+        for (ElementNode generated : generatedNodes) {
+            ElementNode original = originalById.get(generated.getId());
+            if (original == null || generated.getEvents() == null || original.getEvents() == null) continue;
+            for (var event : generated.getEvents()) {
+                if (event.getName() != null) continue;
+                original.getEvents().stream()
+                        .filter(e -> Objects.equals(e.getId(), event.getId()))
+                        .findFirst()
+                        .ifPresent(originalEvent -> event.setName(originalEvent.getName()));
+            }
+        }
     }
 
     // A node added inside an existing subprocess can come back without its subprocess. Sequence flows cannot cross a

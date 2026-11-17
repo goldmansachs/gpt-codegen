@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.restoreIdIfAvailable;
+
 public class BpmnSubProcessRenderer {
     private static final Logger LOG = LoggerFactory.getLogger(BpmnSubProcessRenderer.class);
     private static final double SUBPROCESS_PADDING = 50;
@@ -133,6 +135,16 @@ public class BpmnSubProcessRenderer {
         StartEvent startEventElement = modelInstance.getModelElementById(startNode.getId());
         if (startEventElement != null) {
             startNode.configureTaskMetadata(startEventElement, generator.getNamespaceUri());
+            startNode.findInput(BpmnConstants.EventConstants.EVENT_DEFINITION_ID).ifPresent(input ->
+                    startEventElement.getEventDefinitions().forEach(ed -> restoreIdIfAvailable(modelInstance, ed, input.getValue())));
+            // builder.message(name) has no way to pass a preferred id, so rename the message it creates here instead.
+            startNode.findInput(BpmnConstants.EventConstants.MESSAGE_ELEMENT_ID).ifPresent(input -> {
+                for (EventDefinition ed : startEventElement.getEventDefinitions()) {
+                    if (ed instanceof MessageEventDefinition msgDef && msgDef.getMessage() != null) {
+                        restoreIdIfAvailable(modelInstance, msgDef.getMessage(), input.getValue());
+                    }
+                }
+            });
         }
 
         // Ensure event subprocess shape is expanded and positioned

@@ -15,6 +15,7 @@ public class BpmnGenerationComplete extends GenerationComplete {
     private BpmnModelAssets modelAssets;
     private BpmnModelInstance generatedBpmn;
     private List<String> bpmnValidationMessages = List.of();
+    private String canvasModel;
     private boolean modelChanged;
 
     public BpmnGenerationComplete() {
@@ -33,6 +34,7 @@ public class BpmnGenerationComplete extends GenerationComplete {
         this.modelAssets = getPayload().get(StandardModelData.ModelAssets);
         this.generatedBpmn = getPayload().get(StandardModelData.GeneratedModel);
         this.bpmnValidationMessages = getPayload().get(StandardModelData.ModelValidationMessages);
+        this.canvasModel = getPayload().get(StandardModelData.CanvasModel);
         this.modelChanged = getPayload().getOrElse(StandardModelData.ModelChanged, true);
 
         return terminalSignal();
@@ -56,5 +58,10 @@ public class BpmnGenerationComplete extends GenerationComplete {
 
     public boolean isModelChanged() {
         return modelChanged;
+    }
+
+    // The submitted canvas text (null for fresh generation); getGeneratedBpmn() is only null on a short-circuit, where this is the output.
+    public String getCanvasModel() {
+        return canvasModel;
     }
 }

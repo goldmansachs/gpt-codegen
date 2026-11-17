@@ -15,6 +15,8 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.TIMER_INTERMEDIATE_CATCH_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.restoreIdIfAvailable;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 public class TimerIntermediateCatchEventNode extends ElementNode {
 
@@ -36,13 +38,22 @@ public class TimerIntermediateCatchEventNode extends ElementNode {
             findInput(TIMER_DURATION).ifPresent(input -> {
                 var duration = element.getModelInstance().newInstance(TimeDuration.class);
                 duration.setTextContent(input.getValue());
+                markAsFormalExpression(duration.getDomElement());
                 timerEventDefinition.setTimeDuration(duration);
             });
             findInput(TIMER_DATE).ifPresent(input -> {
                 var timeDate = element.getModelInstance().newInstance(TimeDate.class);
                 timeDate.setTextContent(input.getValue());
+                markAsFormalExpression(timeDate.getDomElement());
                 timerEventDefinition.setTimeDate(timeDate);
             });
+            findInput(TIMER_CYCLE).ifPresent(input -> {
+                var timeCycle = element.getModelInstance().newInstance(TimeCycle.class);
+                timeCycle.setTextContent(input.getValue());
+                markAsFormalExpression(timeCycle.getDomElement());
+                timerEventDefinition.setTimeCycle(timeCycle);
+            });
+            findInput(EVENT_DEFINITION_ID).ifPresent(input -> restoreIdIfAvailable(element.getModelInstance(), timerEventDefinition, input.getValue()));
         }
         element.addChildElement(timerEventDefinition);
         configureTaskMetadata(element, namespace);
@@ -57,10 +68,16 @@ public class TimerIntermediateCatchEventNode extends ElementNode {
             for (EventDefinition ed : catchEvent.getEventDefinitions()) {
                 if (ed instanceof TimerEventDefinition timerDef) {
                     if (timerDef.getTimeDuration() != null) {
-                        addInputInReverseRender(inputs, TIMER_DURATION, timerDef.getTimeDuration().getTextContent());
+                        addInputInReverseRender(inputs, TIMER_DURATION, timerDef.getTimeDuration().getRawTextContent());
                     }
                     if (timerDef.getTimeDate() != null) {
-                        addInputInReverseRender(inputs, TIMER_DATE, timerDef.getTimeDate().getTextContent());
+                        addInputInReverseRender(inputs, TIMER_DATE, timerDef.getTimeDate().getRawTextContent());
+                    }
+                    if (timerDef.getTimeCycle() != null) {
+                        addInputInReverseRender(inputs, TIMER_CYCLE, timerDef.getTimeCycle().getRawTextContent());
+                    }
+                    if (timerDef.getId() != null) {
+                        addInputInReverseRender(inputs, EVENT_DEFINITION_ID, timerDef.getId());
                     }
                 }
             }

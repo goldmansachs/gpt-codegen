@@ -78,8 +78,6 @@ public class BpmnConstants {
     }
 
     public static class Patterns {
-        // Matches getVariable('varName') or ${getVariable("varName")}
-        public static final Pattern VAR_READ_PATTERN = Pattern.compile("(?:\\$\\{)?getVariable\\s*\\(\\s*['\"]([a-zA-Z_][a-zA-Z0-9_.]*)['\"]\\s*\\)(?:\\})?");
         // Matches setVariable('varName', value, 'varType')
         public static final Pattern VAR_WRITE_PATTERN = Pattern.compile("setVariable\\s*\\(\\s*['\"]?([a-zA-Z_][a-zA-Z0-9_.]*)['\"]?\\s*,\\s*(.+?)\\s*,\\s*['\"]([a-zA-Z_][a-zA-Z0-9_]*)['\"]\\s*\\)");
         // Matches throw('errorMessage')
@@ -95,6 +93,7 @@ public class BpmnConstants {
     public static class Namespaces {
         public static final String DEFAULT_NAMESPACE = "default";
         public static final String DEFAULT_NAMESPACE_URI = "http://default.com/example";
+        public static final String FOX_NS = "http://www.camunda.com/fox";
     }
 
     public static class CommonTaskConstants {
@@ -111,6 +110,10 @@ public class BpmnConstants {
         public static final String ATTR_NODE_NAME= "name";
         public static final String ATTR_NODE_ID = "id";
         public static final String ID_ATTR = "elementId";
+        public static final String ASYNC_INPUT = "async";
+        public static final String IS_FOR_COMPENSATION_INPUT = "isForCompensation";
+        public static final String RETRY_CYCLE_INPUT = "retryCycle";
+        public static final String RETRY_CYCLE_ELEMENT = "failedJobRetryTimeCycle";
     }
 
     public static class ExecutionListenerConstants {
@@ -153,7 +156,7 @@ public class BpmnConstants {
     }
 
     public static class BusinessRuleTaskConstants {
-        public static final List<String> ATTRIBUTES = List.of("executionEngine", "applicationId", "ruleName", "ruleVersion", "factTypesExpression", "metadataExpression");
+        public static final List<String> ATTRIBUTES = List.of("executionEngine", "applicationId", "ruleName", "ruleVersion", "factTypesExpression", "metadataExpression", "outputVariable");
         public static final List<String> EXTENSIONS = List.of("factTypesScript", "metadataScript", "outputScript");
     }
 
@@ -166,6 +169,12 @@ public class BpmnConstants {
         public static final String SOURCE = "source";
         public static final String SOURCE_EXPRESSION = "sourceExpression";
         public static final String TARGET = "target";
+        public static final String BUSINESS_KEY = "businessKey";
+        public static final String PROCESS_BUSINESS_KEY_EXPRESSION = "#{execution.processBusinessKey}";
+        public static final String SEND_ALL_VARIABLES = "sendAllVariables";
+        public static final String SEND_ALL_OUTPUT_VARIABLES = "sendAllOutputVariables";
+        public static final String VARIABLES = "variables";
+        public static final String VARIABLES_ALL = "all";
     }
 
     public static class ProcessConfigConstants {
@@ -206,6 +215,8 @@ public class BpmnConstants {
         public static final String TIMER_DATE = "timeDate";
         public static final String TIMER_CYCLE = "timerCycle";
         public static final String CONDITION_EXPRESSION = "conditionExpression";
+        public static final String EVENT_DEFINITION_ID = "eventDefinitionId";
+        public static final String MESSAGE_ELEMENT_ID = "messageElementId";
     }
 
     public static class MultiInstanceConstants {

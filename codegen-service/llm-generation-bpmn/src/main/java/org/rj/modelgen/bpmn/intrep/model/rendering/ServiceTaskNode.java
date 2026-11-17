@@ -41,7 +41,9 @@ public class ServiceTaskNode extends ElementNode {
         configureTaskMetadata(task, namespace);
 
         // Set default value for output variable
-        task.setAttributeValueNs(namespace, OUTPUT_VAR_ATTR, RESPONSE_VAR);
+        if (findInput(OUTPUT_VAR_ATTR).isEmpty() && isGenerated()) {
+            task.setAttributeValueNs(namespace, OUTPUT_VAR_ATTR, RESPONSE_VAR);
+        }
 
         if (inputs != null) {
             inputs.forEach(input -> {

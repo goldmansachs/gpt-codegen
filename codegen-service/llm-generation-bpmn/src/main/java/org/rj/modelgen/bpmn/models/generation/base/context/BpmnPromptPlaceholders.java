@@ -20,5 +20,7 @@ public interface BpmnPromptPlaceholders extends StandardPromptPlaceholders {
 
     // Payload variables required to run a bpmn
     PromptPlaceholder STARTING_PAYLOAD_VARIABLES = new PromptPlaceholder("STARTING_PAYLOAD_VARIABLES");
+
+    // Payload variables written by the main process that a subprocess may read
 }
 

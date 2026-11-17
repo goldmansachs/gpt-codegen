@@ -19,11 +19,12 @@ import org.rj.modelgen.llm.intrep.graph.GraphNode;
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.Element;
 
 import static org.camunda.bpm.model.bpmn.impl.BpmnModelConstants.ACTIVITI_NS;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.*;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerConstants.*;
-import static org.rj.modelgen.bpmn.generation.BpmnConstants.MultiInstanceConstants.*;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.Namespaces.FOX_NS;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.PROCESS_CONFIG;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ScriptTaskConstants.SCRIPT_FORMAT_GROOVY;
 import static org.rj.modelgen.bpmn.intrep.model.ElementNodeInput.createInputFromAttribute;
@@ -51,6 +52,7 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
     protected Map<String, Object> properties;
     protected List<ElementNodeInput> inputs;
     protected IterationConfig iterationConfig;
+    protected NodeOrigin origin;
 
     public ElementNode() {
     }
@@ -150,6 +152,21 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
         this.iterationConfig = iterationConfig;
     }
 
+    /** Set during render preparation; absent in models exchanged with the LLM. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public NodeOrigin getOrigin() {
+        return origin;
+    }
+
+    public void setOrigin(NodeOrigin origin) {
+        this.origin = origin;
+    }
+
+    @JsonIgnore
+    public boolean isGenerated() {
+        return NodeOrigin.isGenerated(origin);
+    }
+
     @JsonIgnore
     public boolean isRepeatable() {
         return iterationConfig != null && iterationConfig.isConfigured();
@@ -164,6 +181,39 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
     @JsonIgnore
     public String getUniqueElementIdName() {
         return ID_ATTR;
+    }
+
+    /** Extension elements rendered from inputs beyond the component's definitions; not carried over from source. */
+    @JsonIgnore
+    public Collection<String> getManagedXmlElements() {
+        return List.of();
+    }
+
+    /** Source elements retained despite their names being owned by the renderer. */
+    @JsonIgnore
+    public Collection<Element> getPreservedSourceXmlElements(Element source) {
+        return List.of();
+    }
+
+    /**
+     * Attributes rendered on the node element under names the component's inputs don't declare; not carried over from source.
+     * sourceInputNames are the inputs the source node had when reverse rendered, so ownership can follow what the source held.
+     */
+    @JsonIgnore
+    public Collection<String> getManagedXmlAttributes(Collection<String> sourceInputNames) {
+        return List.of();
+    }
+
+    /** Declared object-input properties whose attribute the renderer never writes, so a source attribute of that name is carried over. */
+    @JsonIgnore
+    public Collection<String> getUnwrittenAttributeProperties() {
+        return List.of();
+    }
+
+    // As getManagedXmlElements() one level deeper, keyed by parent element name, for parents with no declared input.
+    @JsonIgnore
+    public Map<String, Collection<String>> getNestedManagedXmlElements() {
+        return Map.of();
     }
 
     @JsonIgnore
@@ -253,6 +303,7 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
         if (iv.getProperties() != null && !iv.getProperties().isEmpty()) {
             List<ElementNodeInput> result = new ArrayList<>();
             List<DomElement> matchingElements = findChildElements(dom, lookupName);
+            String stableIdName = getUniqueElementIdName();
 
             for (DomElement childElement : matchingElements) {
                 ElementNodeInput entry = new ElementNodeInput();
@@ -263,6 +314,11 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
                     subProperties.addAll(reverseRenderLeafValues(childElement, flowNode, namespace, propDef));
                 }
                 if (!subProperties.isEmpty()) {
+                    // Only after a genuine property match, so an aliased element shared by another input variant isn't materialized just for its id.
+                    if (stableIdName != null && childElement.hasAttribute(stableIdName)
+                            && subProperties.stream().noneMatch(p -> stableIdName.equals(p.getName()))) {
+                        subProperties.add(ElementNodeInput.createConstant(stableIdName, childElement.getAttribute(stableIdName)));
+                    }
                     entry.setProperties(subProperties);
                     result.add(entry);
                 }
@@ -281,6 +337,17 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
             String event = ENTRY_SCRIPT_INPUT.equals(inputName) ? EVENT_START : EVENT_END;
             String script = extractExecutionListenerScript(flowNode, event);
             return script != null ? List.of(createInputFromAttribute(inputName, script, true)) : new ArrayList<>();
+        }
+
+        // A text-content extension element rather than an attribute
+        if (RETRY_CYCLE_INPUT.equals(inputName)) {
+            ExtensionElements extensionElements = flowNode.getExtensionElements();
+            if (extensionElements == null) return new ArrayList<>();
+            return extensionElements.getDomElement().getChildElements().stream()
+                    .filter(c -> RETRY_CYCLE_ELEMENT.equals(c.getLocalName()))
+                    .findFirst()
+                    .map(c -> List.of(createInputFromAttribute(inputName, c.getTextContent(), true)))
+                    .orElseGet(ArrayList::new);
         }
 
         String lookupName = getLookupName(iv);
@@ -313,19 +380,41 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
 
     @JsonIgnore
     protected void applyFormatValuesToAllInputs(List<ElementNodeInput> inputs, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
+        List<BpmnComponent.InputVariable> definitions = componentLibrary == null ? null : componentLibrary.getComponentByName(elementType)
+                .map(BpmnComponent::getRequiredInputs)
+                .orElse(null);
+        applyFormatValuesToAllInputs(inputs, definitions, componentLibrary, globalVariableLibrary);
+    }
+
+    private void applyFormatValuesToAllInputs(List<ElementNodeInput> inputs, List<BpmnComponent.InputVariable> definitions,
+                                              BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         if (inputs == null) return;
         for (ElementNodeInput input : inputs) {
+            BpmnComponent.InputVariable definition = findDefinition(definitions, input.getName());
             if (input.hasProperties()) {
-                applyFormatValuesToAllInputs(input.getProperties(), componentLibrary, globalVariableLibrary);
+                applyFormatValuesToAllInputs(input.getProperties(), definition == null ? null : definition.getProperties(), componentLibrary, globalVariableLibrary);
             } else {
-                formatInputValue(input, componentLibrary, globalVariableLibrary);
+                formatInputValue(input, definition, componentLibrary, globalVariableLibrary);
             }
         }
     }
 
+    private static BpmnComponent.InputVariable findDefinition(List<BpmnComponent.InputVariable> definitions, String inputName) {
+        if (definitions == null || inputName == null) return null;
+        return definitions.stream().filter(d -> inputName.equals(d.getName())).findFirst().orElse(null);
+    }
+
+    @JsonIgnore
+    protected void formatInputValue(ElementNodeInput input, BpmnComponent.InputVariable definition, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
+        BpmnScriptUtils.formatInputValue(input, definition, componentLibrary, globalVariableLibrary);
+    }
+
     @JsonIgnore
     protected void formatInputValue(ElementNodeInput input, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        BpmnScriptUtils.formatInputValue(input, componentLibrary, globalVariableLibrary);
+        BpmnComponent.InputVariable definition = componentLibrary == null ? null : componentLibrary.getComponentByName(elementType)
+                .flatMap(component -> component.getInputVariable(input.getName()))
+                .orElse(null);
+        formatInputValue(input, definition, componentLibrary, globalVariableLibrary);
     }
 
     /**
@@ -378,10 +467,17 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
 
     @JsonIgnore
     public void configureTaskMetadata(BaseElement baseElement, String namespace) {
-        // Stores node metadata on the model for lossless reverse rendering
-        baseElement.setAttributeValueNs(namespace, ATTR_NODE_ID, this.id);
-        baseElement.setAttributeValueNs(namespace, ATTR_NODE_NAME, this.name);
-        baseElement.setAttributeValueNs(namespace, ATTR_NODE_DESCRIPTION, this.description);
+        // Stores node metadata on the model for lossless reverse rendering, where the BPMN attributes don't already carry it
+        if (this.id != null && !this.id.equals(baseElement.getId())) {
+            baseElement.setAttributeValueNs(namespace, ATTR_NODE_ID, this.id);
+        }
+        if (this.name != null && !this.name.equals(baseElement.getAttributeValue(ATTR_NODE_NAME))) {
+            baseElement.setAttributeValueNs(namespace, ATTR_NODE_NAME, this.name);
+        }
+        if (this.description != null && !this.description.isBlank() && !this.description.equals(this.elementType)
+                && !this.description.equals(baseElement.getElementType().getTypeName())) {
+            baseElement.setAttributeValueNs(namespace, ATTR_NODE_DESCRIPTION, this.description);
+        }
     }
 
     @JsonIgnore
@@ -391,6 +487,35 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
 
         findInput(ENTRY_SCRIPT_INPUT).ifPresent(input -> writeExecutionListenerScript(baseElement, EVENT_START, input.getValue()));
         findInput(EXIT_SCRIPT_INPUT).ifPresent(input -> writeExecutionListenerScript(baseElement, EVENT_END, input.getValue()));
+    }
+
+    @JsonIgnore
+    public void applyCommonActivityInputs(BpmnModelInstance modelInstance, BpmnComponent elementDefinition) {
+        if (elementDefinition == null) return;
+        ModelElementInstance instance = modelInstance.getModelElementById(this.id);
+        if (!(instance instanceof BaseElement baseElement)) return;
+
+        if (elementDefinition.getInputVariable(ASYNC_INPUT).isPresent()) {
+            findInput(ASYNC_INPUT).map(ElementNodeInput::getValue).filter(v -> !v.isBlank())
+                    .ifPresent(value -> baseElement.setAttributeValueNs(ACTIVITI_NS, ASYNC_INPUT, value));
+        }
+        if (elementDefinition.getInputVariable(IS_FOR_COMPENSATION_INPUT).isPresent()) {
+            findInput(IS_FOR_COMPENSATION_INPUT).map(ElementNodeInput::getValue).filter(v -> !v.isBlank())
+                    .ifPresent(value -> baseElement.setAttributeValue(IS_FOR_COMPENSATION_INPUT, value));
+        }
+        // Retry Cycle only has an effect when async, so don't render one that silently wouldn't.
+        boolean async = findInput(ASYNC_INPUT).map(ElementNodeInput::getValue).filter(v -> !v.isBlank()).map(Boolean::parseBoolean).orElse(false);
+        if (async && elementDefinition.getInputVariable(RETRY_CYCLE_INPUT).isPresent()) {
+            findInput(RETRY_CYCLE_INPUT).map(ElementNodeInput::getValue).filter(v -> !v.isBlank()).ifPresent(value -> {
+                DomElement extensionsDom = getExtensionElements(baseElement).getDomElement();
+                boolean rendered = extensionsDom.getChildElements().stream().anyMatch(c -> RETRY_CYCLE_ELEMENT.equals(c.getLocalName()));
+                if (!rendered) {
+                    DomElement retry = extensionsDom.getDocument().createElement(FOX_NS, RETRY_CYCLE_ELEMENT);
+                    retry.setTextContent(value);
+                    extensionsDom.appendChild(retry);
+                }
+            });
+        }
     }
 
     @JsonIgnore
@@ -432,30 +557,7 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
     @JsonIgnore
     protected void extractMultiInstanceConfig(FlowNode flowNode, String namespace) {
         if (!(flowNode instanceof Activity activity)) return;
-
-        LoopCharacteristics loop = activity.getLoopCharacteristics();
-        if (!(loop instanceof MultiInstanceLoopCharacteristics miLoop)) return;
-
-        DomElement miDom = miLoop.getDomElement();
-
-        IterationConfig config = new IterationConfig();
-        config.setList(extractAttributeValue(miDom, ACTIVITI_NS, MULTI_INSTANCE_COLLECTION));
-        config.setItemInList(extractAttributeValue(miDom, ACTIVITI_NS, MULTI_INSTANCE_ELEMENT_VARIABLE));
-
-        String displayLabel = extractAttributeValue(miDom, namespace, MULTI_INSTANCE_DISPLAY_LABEL);
-        config.setItemLabel(displayLabel);
-
-        CompletionCondition cc = miLoop.getCompletionCondition();
-        if (cc != null) {
-            String ccText = cc.getTextContent();
-            if (ccText != null && !ccText.isBlank()) {
-                config.setCompletionCondition(ccText);
-            }
-        }
-
-        if (config.isConfigured()) {
-            this.iterationConfig = config;
-        }
+        IterationConfig.extractFrom(activity.getLoopCharacteristics(), namespace).ifPresent(config -> this.iterationConfig = config);
     }
 
     @Override

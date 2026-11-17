@@ -15,7 +15,11 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.MESSAGE_INTERMEDIATE_CATCH_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.ReceiveTaskConstants.AVAILABILITY_ATTR;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.ReceiveTaskConstants.AVAILABILITY_INPUT_NAME;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateMessage;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.restoreIdIfAvailable;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.extractAttributeValue;
 
 
 public class MessageIntermediateCatchEventNode extends ElementNode {
@@ -44,6 +48,9 @@ public class MessageIntermediateCatchEventNode extends ElementNode {
                 messageEventDefinition.setMessage(message);
             });
         }
+        findInput(AVAILABILITY_INPUT_NAME).ifPresent(input ->
+                messageEventDefinition.setAttributeValueNs(namespace, AVAILABILITY_ATTR, input.getValue()));
+        findInput(EVENT_DEFINITION_ID).ifPresent(input -> restoreIdIfAvailable(modelInstance, messageEventDefinition, input.getValue()));
         element.addChildElement(messageEventDefinition);
 
         configureTaskMetadata(element, namespace);
@@ -60,6 +67,13 @@ public class MessageIntermediateCatchEventNode extends ElementNode {
                     Message msg = msgDef.getMessage();
                     if (msg != null) {
                         addInputInReverseRender(inputs, MESSAGE_REF, msg.getName());
+                    }
+                    String availability = extractAttributeValue(msgDef.getDomElement(), namespace, AVAILABILITY_ATTR);
+                    if (availability != null) {
+                        addInputInReverseRender(inputs, AVAILABILITY_INPUT_NAME, availability);
+                    }
+                    if (msgDef.getId() != null) {
+                        addInputInReverseRender(inputs, EVENT_DEFINITION_ID, msgDef.getId());
                     }
                 }
             }

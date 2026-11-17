@@ -184,16 +184,14 @@ public class BpmnDiagramRestorer {
             BaseElement element = shape.getBpmnElement();
             if (element instanceof BoundaryEvent boundaryEvent) {
                 BpmnOriginalCanvas.Rectangle rectangle = canvas.boundsOf(boundaryEvent.getId());
-                if (rectangle != null) {
+                Activity parent = boundaryEvent.getAttachedTo();
+                if (rectangle != null && parent != null && parent.getId().equals(canvas.hostOf(boundaryEvent.getId()))) {
                     bounds.setX(rectangle.x());
                     bounds.setY(rectangle.y());
-                } else {
-                    Activity parent = boundaryEvent.getAttachedTo();
-                    if (parent != null) {
-                        boundaryEventsByParent
-                                .computeIfAbsent(parent.getId(), k -> new ArrayList<>())
-                                .add(shape);
-                    }
+                } else if (parent != null) {
+                    boundaryEventsByParent
+                            .computeIfAbsent(parent.getId(), k -> new ArrayList<>())
+                            .add(shape);
                 }
             } else {
                 BpmnOriginalCanvas.Rectangle rectangle = (element != null) ? canvas.boundsOf(element.getId()) : null;
@@ -315,6 +313,7 @@ public class BpmnDiagramRestorer {
 
     private void alignAndRouteIncrementally(BpmnDiagramLayoutOptimizer bpmnDiagramLayoutOptimizer, BpmnModelInstance model, Map<String, Bounds> boundsById, List<BpmnEdge> edges, double multiplier, Set<String> pinnedIds, BpmnOriginalCanvas canvas) {
         bpmnDiagramLayoutOptimizer.alignCenters(model, boundsById, edges, pinnedIds);
+        redistributeBoundaryEventsOfUnpinnedHosts(bpmnDiagramLayoutOptimizer, model, boundsById, pinnedIds);
 
         final List<BpmnDiagramLayoutOptimizer.EdgeRoute> routes = new ArrayList<>();
 
@@ -350,6 +349,18 @@ public class BpmnDiagramRestorer {
             double[] t = entryPoints.get(r.edge());
             bpmnDiagramLayoutOptimizer.routeOrthogonal(model, r.edge(), s, r.exitSide(), t, r.entrySide());
         }
+    }
+
+    // Overlap resolution and centre alignment move only unpinned hosts, so their boundary events must follow them.
+    private void redistributeBoundaryEventsOfUnpinnedHosts(BpmnDiagramLayoutOptimizer bpmnDiagramLayoutOptimizer, BpmnModelInstance model, Map<String, Bounds> boundsById, Set<String> pinnedIds) {
+        final Map<String, List<BpmnShape>> byParent = new LinkedHashMap<>();
+        for (BpmnShape shape : model.getModelElementsByType(BpmnShape.class)) {
+            if (shape.getBpmnElement() instanceof BoundaryEvent boundaryEvent && boundaryEvent.getAttachedTo() != null
+                    && !pinnedIds.contains(boundaryEvent.getAttachedTo().getId()) && !(boundaryEvent.getAttachedTo() instanceof SubProcess)) {
+                byParent.computeIfAbsent(boundaryEvent.getAttachedTo().getId(), k -> new ArrayList<>()).add(shape);
+            }
+        }
+        bpmnDiagramLayoutOptimizer.distributeBoundaryEvents(byParent, boundsById);
     }
 
     private static boolean unchangedFromCanvas(String id, Bounds current, BpmnOriginalCanvas canvas) {

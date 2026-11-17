@@ -3,6 +3,7 @@ package org.rj.modelgen.bpmn.component;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.rj.modelgen.llm.component.ComponentLibrary;
 import org.rj.modelgen.llm.util.Util;
+import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -85,6 +86,27 @@ public class BpmnComponentLibrary extends ComponentLibrary<BpmnComponent> {
                 .forEach(mergedComponents::add);
 
         return new BpmnComponentLibrary(mergedComponents);
+    }
+
+    // Subclasses override this syntax for their workflow runtime.
+    @JsonIgnore
+    public String getErrorThrowCall() {
+        return "throw new Exception";
+    }
+
+    @JsonIgnore
+    public Set<String> getInputPreservationProperties(String inputName) {
+        return Set.of("id");
+    }
+
+    @JsonIgnore
+    public Set<String> getInputPreservationProperties(ElementNodeInput source, ElementNodeInput edited) {
+        return getInputPreservationProperties(edited.getName());
+    }
+
+    @JsonIgnore
+    public List<String> getInputIdentityProperties(String inputName) {
+        return List.of();
     }
 
     @JsonIgnore

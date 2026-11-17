@@ -150,6 +150,16 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "outputVariable",
+          "description": "Name of the variable the response is stored in. Scripts on this node (e.g. outputScript) read the response through this name. Keep the existing value when editing an existing task.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "response",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "headers",
           "description": "List of request headers to be used with the REST request",
           "alias": "requestHeader",
@@ -243,11 +253,30 @@
               "type": "boolean",
               "mandatory": false,
               "keyValue": false,
-              "defaultValue": false,
+              "defaultValue": "false",
               "allowedInputSourceTypes": ["CONSTANT"],
               "resolutionStrategy": "INFERRED"
             }
           ]
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
         },
         {
           "name": "entryScript",
@@ -274,7 +303,7 @@
           "description": "HTTP status code returned by the service",
           "type": "string",
           "keyValue": true,
-          "resolveValue": "response.statusLine.statusCode"
+          "resolveValue": "${outputVariable}.statusLine.statusCode"
         }
       ]
     },
@@ -290,6 +319,34 @@
           "mandatory": true,
           "keyValue": true,
           "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
         },
         {
@@ -350,9 +407,9 @@
               "description": "The source expression to send to the external process, e.g.  getVariable('myVariable') ",
               "alias": "sourceExpression",
               "type": "string",
-              "mandatory": true,
+              "mandatory": false,
               "keyValue": true,
-              "allowedInputSourceTypes": ["EXPRESSION"],
+              "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
               "resolutionStrategy": "INFERRED"
             },
             {
@@ -378,7 +435,7 @@
             {
               "name": "source",
               "description": "The source of the data coming from the external process, e.g. payload.myVariable",
-              "alias": "name",
+              "alias": "source",
               "type": "string",
               "mandatory": false,
               "keyValue": false,
@@ -388,17 +445,17 @@
             {
               "name": "sourceExpression",
               "description": "The source expression coming from the external process, e.g.  getVariable('myVariable') ",
-              "alias": "expression",
+              "alias": "sourceExpression",
               "type": "string",
-              "mandatory": true,
+              "mandatory": false,
               "keyValue": true,
-              "allowedInputSourceTypes": ["EXPRESSION"],
+              "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
               "resolutionStrategy": "INFERRED"
             },
             {
               "name": "target",
               "description": "The target data from the external process that captures the data from the external process to be used in the current process, e.g. targetVariable",
-              "alias": "expression",
+              "alias": "target",
               "type": "string",
               "mandatory": true,
               "keyValue": true,
@@ -409,11 +466,58 @@
         },
         {
           "name": "businessKey",
-          "description": "A boolean expression which gives the user search capabilities for the child process based on the business key. Is set to true by default.",
+          "description": "Business key passed to the called process: 'true' to pass this process's business key, 'false' for none, or an expression.",
           "type": "string",
-          "mandatory": true,
-          "keyValue": true,
+          "mandatory": false,
+          "keyValue": false,
           "defaultValue": "true",
+          "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "sendAllVariables",
+          "description": "Whether all of this process's variables are passed to the called process.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "sendAllOutputVariables",
+          "description": "Whether all of the called process's variables are returned to this process.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
         },
         {
@@ -442,6 +546,25 @@
       "description": "A task that should be used when a series of manual actions are to be performed external to the process by humans or to be used as a fallback when other bpmn components nodes do not fulfil the request",
       "usage": "Use manual tasks when the actions require human intervention in external systems outside the process or when explicitly mentioned as a manual task. It can also be used a fallback when other bpmn component nodes do not fulfil the request as a last resort.",
       "requiredInputs": [
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
         {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
@@ -508,6 +631,16 @@
           "resolutionStrategy": "USER_REQUIRED"
         },
         {
+          "name": "outputVariable",
+          "description": "Name of the variable the response is stored in. Scripts on this node (e.g. outputScript) read the response through this name. Keep the existing value when editing an existing task.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "response",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "factTypesExpression",
           "description": "Expression to be used to resolve the FactTypes of the rule. Specify either an FactTypes Expression or a FactTypes Script, but not both",
           "alias": "inputExpression",
@@ -555,6 +688,34 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
           "type": "string",
@@ -599,6 +760,34 @@
           "mandatory": false,
           "keyValue": true,
           "defaultValue": "",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
         },
@@ -656,6 +845,16 @@
           "mandatory": true,
           "keyValue": true,
           "allowedValues": ["GET", "POST", "PUT", "DELETE"],
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "outputVariable",
+          "description": "Name of the variable the response is stored in. Scripts on this node (e.g. outputScript) read the response through this name. Keep the existing value when editing an existing task.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "response",
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
         },
@@ -747,6 +946,34 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. This is unrelated to inputScript: inputScript (where present) only builds the outgoing HTTP request body for a service call, while entryScript is a general engine-level hook available on every element type - use it for things like logging, variable initialization, or side effects that must happen right as this step starts, never for shaping request data. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
           "type": "string",
@@ -792,6 +1019,34 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
           "type": "string",
@@ -816,7 +1071,26 @@
       "name": "startEvent",
       "description": "Represents the beginning of a process flow.",
       "usage": "Place at the start of the process flow to indicate where it begins. Can have triggers like message, timer, or signal.  Only one per process",
-      "requiredInputs": [],
+      "requiredInputs": [
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        }
+      ],
       "generatedOutputs": []
     },
     {
@@ -841,6 +1115,24 @@
           "keyValue": true,
           "defaultValue": "true",
           "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
           "resolutionStrategy": "INFERRED"
         }
       ],
@@ -870,6 +1162,15 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "timerCycle",
+          "description": "Repeating timer as an ISO 8601 repeating interval (e.g. R3/PT10M) or an expression reading a variable that holds one.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "isInterrupting",
           "description": "If true, the event subprocess interrupts the main process. If false, it runs in parallel without interrupting the main process.",
           "type": "boolean",
@@ -877,6 +1178,24 @@
           "keyValue": true,
           "defaultValue": "true",
           "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
           "resolutionStrategy": "INFERRED"
         }
       ],
@@ -895,6 +1214,24 @@
           "keyValue": true,
           "defaultValue": "",
           "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
           "resolutionStrategy": "INFERRED"
         }
       ],
@@ -938,6 +1275,24 @@
           "defaultValue": "true",
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -946,14 +1301,52 @@
       "name": "endEvent",
       "description": "Denotes the completion of a process flow.",
       "usage": "Place at the end of the process flow to indicate where it ends. Can have outcomes like message, error, or termination. At least one required per process",
-      "requiredInputs": [],
+      "requiredInputs": [
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        }
+      ],
       "generatedOutputs": []
     },
     {
       "name": "terminateEndEvent",
       "description": "An end event that terminates the entire process immediately, including all active branches and tasks. Unlike a normal endEvent which only ends the current path, terminateEndEvent stops everything.",
       "usage": "An end event that terminates the entire process immediately, including all active branches and tasks. Unlike a normal endEvent which only ends the current path, terminateEndEvent stops everything.",
-      "requiredInputs": [],
+      "requiredInputs": [
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        }
+      ],
       "generatedOutputs": []
     },
     {
@@ -978,6 +1371,24 @@
           "keyValue": true,
           "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
           "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -995,6 +1406,24 @@
           "keyValue": true,
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "USER_REQUIRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1039,8 +1468,35 @@
               "defaultValue": "",
               "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
               "resolutionStrategy": "INFERRED"
+            },
+            {
+              "name": "sequenceFlowId",
+              "description": "Id of the outgoing sequence flow this condition is on. Only present when two outgoing flows go to the same target; copy it unchanged.",
+              "type": "string",
+              "mandatory": false,
+              "keyValue": false,
+              "allowedInputSourceTypes": ["CONSTANT"],
+              "resolutionStrategy": "INFERRED"
             }
           ]
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1085,8 +1541,35 @@
               "defaultValue": "",
               "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
               "resolutionStrategy": "INFERRED"
+            },
+            {
+              "name": "sequenceFlowId",
+              "description": "Id of the outgoing sequence flow this condition is on. Only present when two outgoing flows go to the same target; copy it unchanged.",
+              "type": "string",
+              "mandatory": false,
+              "keyValue": false,
+              "allowedInputSourceTypes": ["CONSTANT"],
+              "resolutionStrategy": "INFERRED"
             }
           ]
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1095,14 +1578,52 @@
       "name": "parallelGateway",
       "description": "Allows diverging into, or converging from, multiple parallel paths",
       "usage": "Use when the process flow should split into multiple parallel paths or merge from multiple parallel paths simultaneously. All outgoing sequence flows are followed in parallel, and all incoming sequence flows must complete before proceeding. Each gateway must be EITHER a split OR a merge - never both. If you need to merge and then split, use two separate gateways",
-      "requiredInputs": [],
+      "requiredInputs": [
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        }
+      ],
       "generatedOutputs": []
     },
     {
       "name": "eventBasedGateway",
       "description": "Allows pausing the process flow and waiting until a subsequent catching event is triggered. At that point, the process proceeds.",
       "usage": "Use whenever a workflow is required to wait for two or more events at the same time, for instance a message to be received or the passage of time to reach a certain point. Each gateway must be EITHER a split OR a merge - never both. If you need to merge and then split, use two separate gateways",
-      "requiredInputs": [],
+      "requiredInputs": [
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        }
+      ],
       "generatedOutputs": []
     },
     {
@@ -1112,7 +1633,7 @@
       "requiredInputs": [
         {
           "name": "processId",
-          "description": "Unique identifier for the process instance",
+          "description": "Unique identifier for the process instance. Once set, keep the existing value unless the user explicitly asks to change the process ID.",
           "type": "string",
           "mandatory": true,
           "keyValue": true,
@@ -1230,6 +1751,34 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "retryCycle",
+          "description": "Retry cycle for failed asynchronous jobs, as an ISO 8601 repeating interval (e.g. R3/PT10M). Only applies when async is true.",
+          "alias": "failedJobRetryTimeCycle",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "isForCompensation",
+          "description": "Whether this activity is a compensation handler.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
           "type": "string",
@@ -1280,6 +1829,15 @@
           "type": "string",
           "mandatory": false,
           "keyValue": true,
+          "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "timerCycle",
+          "description": "Repeating timer as an ISO 8601 repeating interval (e.g. R3/PT10M) or an expression reading a variable that holds one.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
           "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
           "resolutionStrategy": "INFERRED"
         }
@@ -1386,6 +1944,43 @@
           "keyValue": true,
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "USER_REQUIRED"
+        },
+        {
+          "name": "availabilityRuleScript",
+          "description": "A Groovy script that specifies control of who can trigger this message",
+          "alias": "availability",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1403,6 +1998,33 @@
           "keyValue": true,
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "USER_REQUIRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1429,6 +2051,42 @@
           "keyValue": true,
           "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
           "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "timerCycle",
+          "description": "Repeating timer as an ISO 8601 repeating interval (e.g. R3/PT10M) or an expression reading a variable that holds one.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT", "EXPRESSION"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": []
@@ -1445,6 +2103,33 @@
           "mandatory": true,
           "keyValue": true,
           "allowedInputSourceTypes": ["EXPRESSION", "SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "async",
+          "description": "Whether the node runs asynchronously, in a new transaction.",
+          "type": "boolean",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "entryScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "exitScript",
+          "description": "Groovy script that the process engine runs automatically the instant execution finishes this element and is about to leave it. Use it for things like logging, cleanup, or variable finalization right as this step ends. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "allowedInputSourceTypes": ["SCRIPT"],
           "resolutionStrategy": "INFERRED"
         }
       ],

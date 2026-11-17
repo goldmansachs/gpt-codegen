@@ -18,6 +18,8 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.ERROR_END_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.errorCodeOf;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateError;
 
 public class ErrorEndEventNode extends ElementNode {
 
@@ -35,10 +37,11 @@ public class ErrorEndEventNode extends ElementNode {
         var eventBuilder = builder.endEvent(id).name(name);
         var element = eventBuilder.getElement();
 
-        // Add error event definition with errorRef from inputs
-        var errorEventDefinition = element.getModelInstance().newInstance(ErrorEventDefinition.class);
+        var modelInstance = (BpmnModelInstance) element.getModelInstance();
+        var errorEventDefinition = modelInstance.newInstance(ErrorEventDefinition.class);
         if (inputs != null) {
-            findInput(ERROR_REF).ifPresent(input -> errorEventDefinition.setAttributeValue(ERROR_REF, input.getValue()));
+            findInput(ERROR_REF).map(ElementNodeInput::getValue).filter(code -> !code.isBlank())
+                    .ifPresent(code -> errorEventDefinition.setError(resolveOrCreateError(modelInstance, code)));
             findInput(ERROR_MESSAGE).ifPresent(input ->
                     element.setAttributeValueNs(namespace, ERROR_MESSAGE, input.getValue()));
         }
@@ -54,9 +57,8 @@ public class ErrorEndEventNode extends ElementNode {
         List<ElementNodeInput> inputs = new ArrayList<>(super.reverseRender(flowNode, namespace, componentLibrary, globalVariableLibrary));
         if (flowNode instanceof EndEvent endEvent) {
             for (EventDefinition ed : endEvent.getEventDefinitions()) {
-                if (ed instanceof ErrorEventDefinition) {
-                    String errorRef = ed.getDomElement().getAttribute(ERROR_REF);
-                    addInputInReverseRender(inputs, ERROR_REF, errorRef);
+                if (ed instanceof ErrorEventDefinition errorDefinition) {
+                    addInputInReverseRender(inputs, ERROR_REF, errorCodeOf(errorDefinition));
                 }
             }
         }

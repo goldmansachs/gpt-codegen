@@ -80,19 +80,27 @@ public abstract class CombineSubproblems extends SubproblemDecompositionBaseStat
         return outboundSignal(SubproblemDecompositionSignals.SubproblemDecompositionCompleted, "Subproblem recombination was successful").mono();
     }
 
+
     private Result<Void, String> triggerSubproblemCombination() {
+
+        final boolean hasCanvas = getPayload().getData().get(StandardModelData.CanvasModel.toString()) != null;
 
         // Collect all subproblem requests and solutions for recombination
         final int subproblemCount = getSubproblemCount();
         final List<SubproblemDetails> subproblems = IntStream.range(0, subproblemCount)
                 .mapToObj(i -> {
                     final String resultContent = getPayload().getOrElse(subproblemResultContentKey(i), (String) null);
-                    if (resultContent == null) {
+                    final boolean keepOriginal = resultContent == null && i > 0 && hasCanvas;
+                    if (resultContent == null && !keepOriginal) {
                         LOG.warn("Skipping subproblem {} during recombination: no result content found (subproblem likely failed during execution)", i);
                         return null;
                     }
                     final String requestContent = getPayload().getOrThrow(subproblemRequestContentKey(i),
                             () -> new RuntimeException("No subproblem request for ID " + i + " during recombination"));
+                    if (keepOriginal) {
+                        LOG.warn("Subproblem {} failed during execution; keeping its original content from the existing model", i);
+                        return new SubproblemDetails(i, requestContent, requestContent);
+                    }
                     return new SubproblemDetails(i, requestContent, resultContent);
                 })
                 .filter(java.util.Objects::nonNull)

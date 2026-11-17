@@ -13,6 +13,7 @@ import java.util.function.Function;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.ERROR_BOUNDARY_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.errorCodeOf;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateError;
 
 public class ErrorBoundaryEventNode extends AbstractBoundaryEventNode {
@@ -63,10 +64,10 @@ public class ErrorBoundaryEventNode extends AbstractBoundaryEventNode {
 
     public static void extractEventInputs(BoundaryEvent boundaryEvent, List<ElementNodeInput> inputs) {
         for (EventDefinition ed : boundaryEvent.getEventDefinitions()) {
-            if (ed instanceof ErrorEventDefinition) {
-                String errorRef = ed.getDomElement().getAttribute(ERROR_REF);
-                if (errorRef != null) {
-                    inputs.add(ElementNodeInput.createInputFromAttribute(ERROR_REF, errorRef, true));
+            if (ed instanceof ErrorEventDefinition errorDefinition) {
+                String errorCode = errorCodeOf(errorDefinition);
+                if (errorCode != null) {
+                    inputs.add(ElementNodeInput.createInputFromAttribute(ERROR_REF, errorCode, true));
                 }
             }
         }

@@ -19,6 +19,8 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.ERROR_START_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.errorCodeOf;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateError;
 
 public class ErrorStartEventNode extends ElementNode {
 
@@ -34,19 +36,15 @@ public class ErrorStartEventNode extends ElementNode {
     @Override
     public <B extends AbstractFlowNodeBuilder<B, E>, E extends FlowNode> BpmnModelInstance render(AbstractFlowNodeBuilder<B, E> builder, BpmnComponent elementDefinition, String namespace) {
         FlowNode element = builder.getElement();
-        var modelInstance = element.getModelInstance();
+        var modelInstance = (BpmnModelInstance) element.getModelInstance();
 
         // Error start events are always interrupting
         if (element instanceof StartEvent startEvent) {
             startEvent.setInterrupting(true);
         }
 
-        // Create <errorEventDefinition> with optional errorRef
         var errorEventDefinition = modelInstance.newInstance(ErrorEventDefinition.class);
-        if (inputs != null) {
-            findInput(ERROR_REF).ifPresent(input ->
-                    errorEventDefinition.setAttributeValue(ERROR_REF, input.getValue()));
-        }
+        resolveErrorInto(errorEventDefinition, modelInstance);
         element.addChildElement(errorEventDefinition);
 
         configureTaskMetadata(element, namespace);
@@ -56,26 +54,14 @@ public class ErrorStartEventNode extends ElementNode {
     @JsonIgnore
     @Override
     public void configureEventSubProcessStart(StartEventBuilder builder, BpmnModelInstance modelInstance) {
-        findInput(ERROR_REF).ifPresent(input -> {
-            // Resolve or create a top-level <error> element so errorRef is a valid reference
-            for (org.camunda.bpm.model.bpmn.instance.Error existing : modelInstance.getModelElementsByType(org.camunda.bpm.model.bpmn.instance.Error.class)) {
-                if (input.getValue().equals(existing.getErrorCode())) {
-                    var errorDef = modelInstance.newInstance(ErrorEventDefinition.class);
-                    errorDef.setError(existing);
-                    builder.getElement().addChildElement(errorDef);
-                    return;
-                }
-            }
-            var definitions = modelInstance.getDefinitions();
-            var error = modelInstance.newInstance(org.camunda.bpm.model.bpmn.instance.Error.class);
-            error.setId(ERROR_PREFIX + java.util.UUID.randomUUID().toString().substring(0, 7));
-            error.setErrorCode(input.getValue());
-            error.setName(input.getValue());
-            definitions.addChildElement(error);
-            var errorDef = modelInstance.newInstance(ErrorEventDefinition.class);
-            errorDef.setError(error);
-            builder.getElement().addChildElement(errorDef);
-        });
+        var errorDef = modelInstance.newInstance(ErrorEventDefinition.class);
+        resolveErrorInto(errorDef, modelInstance);
+        builder.getElement().addChildElement(errorDef);
+    }
+
+    private void resolveErrorInto(ErrorEventDefinition errorEventDefinition, BpmnModelInstance modelInstance) {
+        findInput(ERROR_REF).map(ElementNodeInput::getValue).filter(code -> !code.isBlank())
+                .ifPresent(code -> errorEventDefinition.setError(resolveOrCreateError(modelInstance, code)));
     }
 
     @JsonIgnore
@@ -84,9 +70,8 @@ public class ErrorStartEventNode extends ElementNode {
         List<ElementNodeInput> inputs = new ArrayList<>(super.reverseRender(flowNode, namespace, componentLibrary, globalVariableLibrary));
         if (flowNode instanceof StartEvent startEvent) {
             for (EventDefinition ed : startEvent.getEventDefinitions()) {
-                if (ed instanceof ErrorEventDefinition) {
-                    String errorRef = ed.getDomElement().getAttribute(ERROR_REF);
-                    addInputInReverseRender(inputs, ERROR_REF, errorRef);
+                if (ed instanceof ErrorEventDefinition errorDefinition) {
+                    addInputInReverseRender(inputs, ERROR_REF, errorCodeOf(errorDefinition));
                 }
             }
         }

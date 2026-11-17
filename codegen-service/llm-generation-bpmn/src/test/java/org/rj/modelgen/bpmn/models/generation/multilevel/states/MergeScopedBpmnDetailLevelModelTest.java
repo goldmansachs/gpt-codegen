@@ -15,7 +15,18 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+// An omitted affected node is restored, not treated as removed, unless the edit left it unreachable.
 class MergeScopedBpmnDetailLevelModelTest {
+
+    private static final String ORIGINAL = """
+            {"nodes":[
+              {"id":"processConfig","name":"Process Config","elementType":"processConfig","connectedTo":[]},
+              {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"initEnvironment","description":"go"}]},
+              {"id":"initEnvironment","name":"Initialize Environment","elementType":"scriptTask","connectedTo":[{"targetNode":"getEvent","description":"go"}],
+               "inputs":[{"name":"script","value":"def x = 1","variableSource":"SCRIPT"}]},
+              {"id":"getEvent","name":"Get the Event","elementType":"serviceTask","connectedTo":[]}
+            ]}
+            """;
 
     private static BpmnIntermediateModel merge(String original, String generated, ImpactAnalysisResult impact) {
         final var payload = new ModelInterfacePayload();
@@ -91,6 +102,50 @@ class MergeScopedBpmnDetailLevelModelTest {
     }
 
     @Test
+    void restoresAnAffectedNodeTheLlmDidNotReturn() {
+        // logRequestingUser leads into initEnvironment, so the omitted node stays reachable.
+        final String generated = """
+                {"nodes":[
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"logRequestingUser","description":"go"}]},
+                  {"id":"logRequestingUser","name":"Log Requesting User","elementType":"scriptTask","connectedTo":[{"targetNode":"initEnvironment","description":"go"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("startProcess", "initEnvironment"), true, List.of(), "add a logging step");
+
+        final var merged = merge(ORIGINAL, generated, impact);
+
+        final ElementNode initEnvironment = node(merged, "initEnvironment")
+                .orElseThrow(() -> new AssertionError("initEnvironment must survive: it was never in removeNodeIds, and it's still reachable"));
+        assertEquals("def x = 1", initEnvironment.getInputs().get(0).getValue(),
+                "Its original configuration (script logic) must be preserved untouched");
+    }
+
+    @Test
+    void aSubprocessKeepsItsNameAndIdWhenTheLlmReturnsOnlyNodes() {
+        final String original = """
+                {"nodes":[
+                  {"id":"subStart","name":"Message start","elementType":"messageStartEvent","connectedTo":[{"targetNode":"subScript"}]},
+                  {"id":"subScript","name":"Update owner","elementType":"scriptTask","connectedTo":[{"targetNode":"subEnd"}],
+                   "inputs":[{"name":"script","value":"def x = 1","variableSource":"SCRIPT"}]},
+                  {"id":"subEnd","name":"Done","elementType":"endEvent","connectedTo":[]}
+                ],"subProcessConfig":{"subProcessId":"Activity_sub","subProcessName":"Update owner","triggeredByEvent":true}}
+                """;
+        final String generated = """
+                {"nodes":[
+                  {"id":"subScript","name":"Update owner","elementType":"scriptTask","connectedTo":[{"targetNode":"subEnd"}],
+                   "inputs":[{"name":"script","value":"def x = 2","variableSource":"SCRIPT"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("subScript"), false, List.of(), "change the script");
+
+        final var merged = merge(original, generated, impact);
+
+        assertEquals("Update owner", merged.getSubProcessConfig().getSubProcessName());
+        assertEquals("Activity_sub", merged.getSubProcessConfig().getSubProcessId());
+        assertTrue(merged.getSubProcessConfig().isTriggeredByEvent());
+    }
+
+    @Test
     void aFlatEditOfANodeInsideAnExistingSubprocessMergesBackIntoItsSubModel() {
         final String original = """
                 {"nodes":[
@@ -127,5 +182,121 @@ class MergeScopedBpmnDetailLevelModelTest {
         assertEquals(List.of("subStart", "subScript", "subEnd"), sub.getNodes().stream().map(ElementNode::getId).toList());
         assertEquals("def x = 2", node(sub, "subScript").orElseThrow().getInputs().get(0).getValue());
         assertEquals("com.example.addAssignee", node(sub, "subStart").orElseThrow().getInputs().get(0).getValue());
+    }
+
+    @Test
+    void dropsARestoredNodeThatTheEditLeftUnreachable() {
+        // initEnvironment is bypassed but not in removeNodeIds; restoring it would leave an orphan that fails graph validation.
+        final String generated = """
+                {"nodes":[
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"getEvent","description":"go"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("startProcess", "initEnvironment"), false, List.of(), "skip straight to the event");
+
+        final var merged = merge(ORIGINAL, generated, impact);
+
+        assertTrue(node(merged, "initEnvironment").isEmpty(), "an unreachable restored node must be dropped, not kept as a dangling orphan");
+        assertTrue(node(merged, "getEvent").isPresent());
+    }
+
+    @Test
+    void keepsAnUntouchedNodeThatHasNoIncomingFlow() {
+        final String original = """
+                {"nodes":[
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"getEvent","description":"go"}]},
+                  {"id":"getEvent","name":"Get the Event","elementType":"serviceTask","connectedTo":[]},
+                  {"id":"draftNote","name":"Draft step","elementType":"scriptTask","connectedTo":[]}
+                ]}
+                """;
+        final String generated = """
+                {"nodes":[
+                  {"id":"startProcess","name":"Renamed Start","elementType":"startEvent","connectedTo":[{"targetNode":"getEvent","description":"go"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("startProcess"), false, List.of(), "rename the start event");
+
+        final var merged = merge(original, generated, impact);
+
+        assertTrue(node(merged, "draftNote").isPresent(), "a node the edit never affected must survive even with no incoming flow");
+        assertTrue(node(merged, "getEvent").isPresent());
+    }
+
+    @Test
+    void stillRemovesANodeExplicitlyListedInRemoveNodeIds() {
+        final String generated = """
+                {"nodes":[
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"getEvent","description":"go"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("startProcess"), false, List.of("initEnvironment"), "remove the init step");
+
+        final var merged = merge(ORIGINAL, generated, impact);
+
+        assertTrue(node(merged, "initEnvironment").isEmpty(), "Explicit removeNodeIds must still delete the node");
+        assertTrue(node(merged, "getEvent").isPresent());
+    }
+
+    @Test
+    void usesTheGeneratedVersionOfAnAffectedNodeThatWasReturned() {
+        final String generated = """
+                {"nodes":[
+                  {"id":"initEnvironment","name":"Initialize Environment","elementType":"scriptTask","connectedTo":[{"targetNode":"getEvent","description":"go"}],
+                   "inputs":[{"name":"script","value":"def x = 2","variableSource":"SCRIPT"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("initEnvironment"), false, List.of(), "tweak the script");
+
+        final var merged = merge(ORIGINAL, generated, impact);
+
+        assertEquals("def x = 2", node(merged, "initEnvironment").orElseThrow().getInputs().get(0).getValue(),
+                "When the LLM does return an affected node, its version must win");
+    }
+
+    @Test
+    void restoresADroppedBoundaryEventNameOnAReturnedNode() {
+        final String original = """
+                {"nodes":[
+                  {"id":"processConfig","name":"Process Config","elementType":"processConfig","connectedTo":[]},
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"waitTask","description":"go"}]},
+                  {"id":"waitTask","name":"Wait Task","elementType":"userTask","connectedTo":[{"targetNode":"getEvent","description":"go"}],
+                   "events":[{"id":"timeoutEvent","name":"Timeout","eventType":"timerBoundaryEvent","connectedTo":[]}]},
+                  {"id":"getEvent","name":"Get the Event","elementType":"serviceTask","connectedTo":[]}
+                ]}
+                """;
+        final String generated = """
+                {"nodes":[
+                  {"id":"waitTask","name":"Wait Task","elementType":"userTask","connectedTo":[{"targetNode":"getEvent","description":"go"}],
+                   "events":[{"id":"timeoutEvent","eventType":"timerBoundaryEvent","connectedTo":[]}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("waitTask"), false, List.of(), "no real change");
+
+        final var merged = merge(original, generated, impact);
+
+        assertEquals("Timeout", node(merged, "waitTask").orElseThrow().getEvents().get(0).getName());
+    }
+
+    @Test
+    void aRestoredNodeOnlyReachableViaABoundaryEventIsNotDroppedAsUnreachable() {
+        final String original = """
+                {"nodes":[
+                  {"id":"processConfig","name":"Process Config","elementType":"processConfig","connectedTo":[]},
+                  {"id":"startProcess","name":"Start","elementType":"startEvent","connectedTo":[{"targetNode":"waitTask","description":"go"}]},
+                  {"id":"waitTask","name":"Wait Task","elementType":"userTask","connectedTo":[{"targetNode":"getEvent","description":"go"}],
+                   "events":[{"id":"timeoutEvent","name":"Timeout","eventType":"timerBoundaryEvent","connectedTo":[{"targetNode":"escalationHandler","description":"escalate"}]}]},
+                  {"id":"getEvent","name":"Get the Event","elementType":"serviceTask","connectedTo":[]},
+                  {"id":"escalationHandler","name":"Escalation Handler","elementType":"scriptTask","connectedTo":[]}
+                ]}
+                """;
+        final String generated = """
+                {"nodes":[]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("escalationHandler"), false, List.of(), "no real change");
+
+        final var merged = merge(original, generated, impact);
+
+        assertTrue(node(merged, "escalationHandler").isPresent(),
+                "a node reachable only via a boundary event's escalation flow must not be dropped as unreachable");
     }
 }

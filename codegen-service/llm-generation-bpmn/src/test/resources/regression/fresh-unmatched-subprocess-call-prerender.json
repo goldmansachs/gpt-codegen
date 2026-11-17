@@ -1,0 +1,21 @@
+{
+  "nodes": [
+    {"id": "startEvent", "name": "Start", "elementType": "startEvent", "connectedTo": [{"targetNode": "callFulfilmentSubprocess"}]},
+    {"id": "callFulfilmentSubprocess", "name": "Call Fulfilment Subprocess", "elementType": "subprocessCallNode",
+     "connectedTo": [{"targetNode": "endEvent"}],
+     "inputs": [{"name": "subProcessId", "value": "SP1", "variableSource": "CONSTANT"},
+                {"name": "subProcessName", "value": "Fulfilment", "variableSource": "CONSTANT"}]},
+    {"id": "endEvent", "name": "End", "elementType": "endEvent", "connectedTo": []}
+  ],
+  "subModels": [
+    {
+      "subProcessConfig": {"subProcessId": "Fulfilment", "subProcessName": "Order Processing Subprocess", "triggeredByEvent": true},
+      "nodes": [
+        {"id": "startEvent", "name": "Start", "elementType": "messageStartEvent", "connectedTo": [{"targetNode": "endEvent"}],
+         "inputs": [{"name": "isInterrupting", "value": "true", "variableSource": "CONSTANT"},
+                    {"name": "messageRef", "value": "triggerEventFulfilment", "variableSource": "CONSTANT"}]},
+        {"id": "endEvent", "name": "End", "elementType": "endEvent", "connectedTo": []}
+      ]
+    }
+  ]
+}

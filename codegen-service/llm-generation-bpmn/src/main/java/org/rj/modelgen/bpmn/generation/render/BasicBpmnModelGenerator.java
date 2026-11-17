@@ -14,8 +14,12 @@ import org.rj.modelgen.bpmn.component.BpmnComponent;
 import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.generation.BpmnConstants;
 import org.rj.modelgen.bpmn.intrep.model.*;
+import org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils;
 import org.rj.modelgen.bpmn.intrep.model.rendering.*;
 import org.rj.modelgen.bpmn.intrep.model.rendering.gateways.*;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.BpmnReverseRenderSnapshot;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.RenderedModelCleanup;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.UnmodelledXmlMerger;
 import org.rj.modelgen.llm.util.Result;
 import org.rj.modelgen.llm.util.Util;
 import org.slf4j.Logger;
@@ -54,18 +58,25 @@ public class BasicBpmnModelGenerator {
         return DEFAULT_NAMESPACE;
     }
 
+    /** Attribute names UnmodelledXmlMerger tries first when matching elements. */
+    protected Collection<String> extraIdentityAttributes() {
+        return List.of();
+    }
+
     public Result<BpmnModelInstance, String> generateModel(BpmnIntermediateModel intermediateModel) {
-        return generateModel(intermediateModel, BpmnComponentLibrary.defaultLibrary(), null);
+        return generateModel(intermediateModel, BpmnComponentLibrary.defaultLibrary(), null, null);
     }
 
     public Result<BpmnModelInstance, String> generateModel(BpmnIntermediateModel intermediateModel, BpmnComponentLibrary componentLibrary) {
-        return generateModel(intermediateModel, componentLibrary, null);
+        return generateModel(intermediateModel, componentLibrary, null, null);
     }
 
-    public Result<BpmnModelInstance, String> generateModel(BpmnIntermediateModel intermediateModel, BpmnComponentLibrary componentLibrary, BpmnOriginalCanvas canvas) {
+    public Result<BpmnModelInstance, String> generateModel(BpmnIntermediateModel intermediateModel, BpmnComponentLibrary componentLibrary, BpmnOriginalCanvas canvas,
+                                                           BpmnReverseRenderSnapshot snapshot) {
         if (intermediateModel == null) return Result.Err("Cannot generate model without valid intermediate model");
 
         deduplicateIds(intermediateModel);
+        if (snapshot != null) hydrateSequenceFlowIds(intermediateModel, snapshot);
 
         LOG.info("Generating BPMN model data for graph: {}", Util.serializeOrThrow(intermediateModel));
 
@@ -111,10 +122,15 @@ public class BasicBpmnModelGenerator {
         subProcessRenderer.generateSubModels(intermediateModel, componentLibrary, modelInstance, processBuilder);
 
         // Render workflow actions as extension elements on the Process element
-        renderWorkflowActions(modelInstance, getNamespaceUri(), intermediateModel.getNodes());
+        renderWorkflowActions(modelInstance, getNamespaceUri(), intermediateModel.getNodes(), componentLibrary, extraIdentityAttributes());
 
         // Preserve layout (copilot) or create layout (initial generation / no canvas)
         new BpmnDiagramRestorer().applyIncrementalLayout(modelInstance, canvas, DIAGRAM_MULTIPLIER);
+
+        RenderedModelCleanup.apply(modelInstance, intermediateModel, snapshot);
+        if (snapshot != null) {
+            new UnmodelledXmlMerger(snapshot, componentLibrary, extraIdentityAttributes(), getNamespaceUri()).merge(modelInstance, intermediateModel);
+        }
 
         return Result.Ok(modelInstance);
     }
@@ -171,6 +187,17 @@ public class BasicBpmnModelGenerator {
         }
     }
 
+    // sequenceFlowId doesn't survive the JSON round trips between pipeline stages, so it's restored from the snapshot right before traverseAndConnect reads it.
+    private static void hydrateSequenceFlowIds(BpmnIntermediateModel model, BpmnReverseRenderSnapshot snapshot) {
+        model.getAllNodesRecursive().forEach(node -> {
+            snapshot.restoreSequenceFlowIds(node.getId(), node.getConnectedTo());
+            if (node.getEvents() == null) return;
+            for (var event : node.getEvents()) {
+                snapshot.restoreSequenceFlowIds(event.getId(), event.getConnectedTo());
+            }
+        });
+    }
+
     static Set<String> collectPreservedSequenceIds(Collection<ElementNode> nodes) {
         final Set<String> ids = new HashSet<>();
         for (var node : nodes) {
@@ -215,6 +242,7 @@ public class BasicBpmnModelGenerator {
         BpmnModelInstance modelInstance = element.render(builder, elementDefinition, getNamespaceUri());
         multiInstanceRenderer.applyIfRepeatable(element, modelInstance, getNamespaceUri());
         element.applyEntryExitScripts(modelInstance);
+        element.applyCommonActivityInputs(modelInstance, elementDefinition);
         return modelInstance;
     }
 
@@ -238,14 +266,20 @@ public class BasicBpmnModelGenerator {
         return outboundConnection;
     }
 
-    private static void renderWorkflowActions(BpmnModelInstance modelInstance, String namespace, List<ElementNode> nodes) {
+    private static void renderWorkflowActions(BpmnModelInstance modelInstance, String namespace, List<ElementNode> nodes, BpmnComponentLibrary componentLibrary,
+                                                Collection<String> identityAttributes) {
         ElementNode processConfig = nodes.stream()
                 .filter(node -> PROCESS_CONFIG.equalsIgnoreCase(node.getElementType()))
                 .findFirst()
                 .orElse(null);
         if (processConfig == null) return;
 
-        List<ElementNodeInput> actionInputs = processConfig.findAllInputs(WORKFLOW_ACTION_DETAILS);
+        BpmnComponent configDefinition = componentLibrary.getComponentByName(PROCESS_CONFIG).orElse(null);
+        BpmnComponent.InputVariable actionDefinition = configDefinition == null ? null
+                : configDefinition.getInputVariableByAlias(WORKFLOW_ACTION_DETAILS).orElse(null);
+        String actionInputName = actionDefinition == null ? WORKFLOW_ACTION_DETAILS : actionDefinition.getName();
+
+        List<ElementNodeInput> actionInputs = processConfig.findAllInputs(actionInputName);
         if (actionInputs.isEmpty()) return;
 
         Process process = modelInstance.getModelElementsByType(Process.class).iterator().next();
@@ -260,9 +294,15 @@ public class BasicBpmnModelGenerator {
             ModelElementInstance actionElement = extensionElements.addExtensionElement(namespace, WORKFLOW_ACTION_DETAILS);
             DomElement dom = actionElement.getDomElement();
             for (ElementNodeInput prop : actionInput.getProperties()) {
-                if (prop.getName() != null && prop.getValue() != null) {
+                if (prop.getName() == null || prop.getValue() == null) continue;
+                if (identityAttributes.contains(prop.getName()) || actionDefinition == null || actionDefinition.getProperties() == null) {
                     dom.setAttribute(prop.getName(), prop.getValue());
+                    continue;
                 }
+                actionDefinition.getProperties().stream()
+                        .filter(p -> prop.getName().equals(p.getName()))
+                        .findFirst()
+                        .ifPresent(declared -> dom.setAttribute(ElementNodeSharedUtils.getLookupName(declared), prop.getValue()));
             }
         }
     }
@@ -305,6 +345,8 @@ public class BasicBpmnModelGenerator {
             renamedSubprocesses.putAll(deduplicateNodesInScope(subModel.getNodes(), globalIds));
         }
 
+        // A parent node sharing an id with a sub-model node keeps it, so its references mean the parent node
+        intermediateModel.getNodes().forEach(node -> renamedSubprocesses.remove(node.getId()));
         if (!renamedSubprocesses.isEmpty()) {
             updateNodeReferences(intermediateModel.getNodes(), renamedSubprocesses);
         }

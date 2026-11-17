@@ -13,6 +13,7 @@ import java.util.Optional;
 public class BpmnGenerationResult extends GenerationResult<BpmnIntermediateModel, BpmnModelAssets> {
 
     private final BpmnModelInstance generatedBpmn;
+    private final String canvasModel;
     private final boolean modelChanged;
 
     public static BpmnGenerationResult fromModelExecutionResult(ModelInterfaceExecutionResult result) {
@@ -20,16 +21,17 @@ public class BpmnGenerationResult extends GenerationResult<BpmnIntermediateModel
                 .flatMap(state -> state.getAs(BpmnGenerationComplete.class));
 
         return successResult.map(res ->
-            new BpmnGenerationResult(true, res.getIntermediateModel(), res.getModelAssets(), res.getGeneratedBpmn(), res.getBpmnValidationMessages(), res.isModelChanged(), result)
+            new BpmnGenerationResult(true, res.getIntermediateModel(), res.getModelAssets(), res.getGeneratedBpmn(), res.getCanvasModel(), res.getBpmnValidationMessages(), res.isModelChanged(), result)
         ).orElseGet(() ->
-            new BpmnGenerationResult(false, null, null, null, null, false, result)
+            new BpmnGenerationResult(false, null, null, null, null, null, false, result)
         );
     }
 
     private BpmnGenerationResult(boolean successful, BpmnIntermediateModel intermediateModel, BpmnModelAssets intermediateModelMetadata, BpmnModelInstance generatedBpmn,
-                                 List<String> bpmnValidationMessages, boolean modelChanged, ModelInterfaceExecutionResult executionResults) {
+                                 String canvasModel, List<String> bpmnValidationMessages, boolean modelChanged, ModelInterfaceExecutionResult executionResults) {
         super(successful, intermediateModel, intermediateModelMetadata, bpmnValidationMessages, executionResults);
         this.generatedBpmn = generatedBpmn;
+        this.canvasModel = canvasModel;
         this.modelChanged = modelChanged;
     }
 
@@ -39,5 +41,10 @@ public class BpmnGenerationResult extends GenerationResult<BpmnIntermediateModel
 
     public boolean isModelChanged() {
         return modelChanged;
+    }
+
+    // Safe to use as output text whenever getGeneratedBpmn() is null - see BpmnGenerationComplete.getCanvasModel().
+    public String getCanvasModel() {
+        return canvasModel;
     }
 }

@@ -3,132 +3,129 @@ package org.rj.modelgen.bpmn.models.generation.validation;
 import org.rj.modelgen.bpmn.component.BpmnComponent;
 import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.component.common.BpmnComponentInputSourceType;
-import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariable;
 import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibrary;
+import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
+import org.rj.modelgen.bpmn.script.*;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import static org.rj.modelgen.bpmn.generation.BpmnConstants.Patterns.*;
 
 public class BpmnScriptUtils {
 
     private static final Logger LOG = Logger.getLogger(BpmnScriptUtils.class.getName());
+    private static final GroovyCanonicalConverter REFERENCE_READER = new GroovyCanonicalConverter(null);
+    private static final String CANONICAL_THROW = "throw";
 
-    public static List<PayloadVariable> retrieveReadVariables(String inputValue) {
-        List<PayloadVariable> variables = new ArrayList<>();
-        Matcher matcher = VAR_READ_PATTERN.matcher(inputValue);
-        while (matcher.find()) {
-            String variableName = matcher.group(1);
-            variables.add(new PayloadVariable(variableName, "string"));
-        }
-        return variables;
+    public static List<VariableReference> retrieveReadReferences(String inputValue) {
+        return REFERENCE_READER.readReferences(inputValue);
+    }
+
+    public static List<VariableReference> retrieveLiteralReferences(String inputValue) {
+        return REFERENCE_READER.literalReferences(inputValue);
+    }
+
+    public static List<Map.Entry<String, Integer>> retrieveLiteralGlobalVariableCalls(String inputValue) {
+        return REFERENCE_READER.literalGlobalVariableReferences(inputValue);
+    }
+
+    public static Set<String> retrieveRootsWrittenInPlace(String inputValue) {
+        return REFERENCE_READER.rootsWrittenInPlace(inputValue);
     }
 
     public static List<PayloadVariable> retrieveWriteVariables(String inputValue) {
         List<PayloadVariable> variables = new ArrayList<>();
-        Matcher matcher = VAR_WRITE_PATTERN.matcher(inputValue);
-        while (matcher.find()) {
-            String variableName = matcher.group(1);
-            String variableValue = matcher.group(2);
-            String variableType = matcher.group(3);
-            variables.add(new PayloadVariable(variableName, variableType.toLowerCase()));
+        for (VariableReference reference : REFERENCE_READER.writeReferences(inputValue)) {
+            variables.add(new PayloadVariable(reference.path(), reference.type().toLowerCase()));
         }
         return variables;
     }
 
-    public static List<PayloadVariable> retrieveGlobalVariables(String inputValue, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        List<PayloadVariable> variables = new ArrayList<>();
-        Matcher matcher = GLOBAL_VAR_READ_PATTERN.matcher(inputValue);
-        while (matcher.find()) {
-            String variableName = matcher.group(1);
-            String variableType = globalVariableLibrary.getVariableByName(variableName).map(BpmnGlobalVariable::getType).orElse("");
-            variables.add(new PayloadVariable(variableName, variableType.toLowerCase()));
-        }
-        return variables;
+    /** Payload variables written by the SCRIPT inputs of every node of the model, including its sub-models. */
+    public static Set<PayloadVariable> retrieveWrittenVariables(BpmnIntermediateModel model) {
+        final Set<PayloadVariable> written = new HashSet<>();
+        model.getAllNodesRecursive().forEach(node -> {
+            if (node.getInputs() != null) node.getInputs().forEach(input -> collectWrittenVariables(input, written));
+        });
+        return written;
     }
 
-    // Resolves variable reads as payload variables. It ignores the source node ID and simply replaces the variable name with "payload.variableName".
+    private static void collectWrittenVariables(ElementNodeInput input, Set<PayloadVariable> written) {
+        if (input.hasProperties()) {
+            input.getProperties().forEach(property -> collectWrittenVariables(property, written));
+        } else if (BpmnComponentInputSourceType.SCRIPT.toString().equals(input.getVariableSource())) {
+            written.addAll(retrieveWriteVariables(input.getValue()));
+        }
+    }
+
+    /** Global variable names with the number of arguments passed (-1 if the arguments are not a list literal). */
+    public static List<Map.Entry<String, Integer>> retrieveGlobalVariableCalls(String inputValue) {
+        return REFERENCE_READER.globalVariableReferences(inputValue);
+    }
+
     public static String resolveVariableReadsAsPayloadVar(String inputValue, boolean withInterpolation) {
-        String replacement = withInterpolation ? "\\${payload.$1}" : "payload.$1";
-        return inputValue.replaceAll(VAR_READ_PATTERN.pattern(), replacement);
+        if (inputValue == null) return null;
+        var groovy = new GroovyCanonicalConverter(null);
+        return withInterpolation
+                ? new ExpressionTemplateConverter(groovy).toPayload(inputValue, ReadResolver.PAYLOAD)
+                : groovy.toPayload(inputValue, ReadResolver.PAYLOAD);
     }
 
-    // Resolves variable reads as payload variables or component outputs.
     public static String resolveVariableReads(String inputValue, BpmnComponentLibrary componentLibrary, boolean withInterpolation) {
-        StringBuilder resolved = new StringBuilder();
-        Matcher matcher = VAR_READ_PATTERN.matcher(inputValue);
+        if (inputValue == null) return null;
+        var groovy = new GroovyCanonicalConverter(null);
+        ReadResolver reads = generatedOutputResolver(componentLibrary);
+        return withInterpolation
+                ? new ExpressionTemplateConverter(groovy).toPayload(inputValue, reads)
+                : groovy.toPayload(inputValue, reads);
+    }
 
-        while (matcher.find()) {
-            String variableName = matcher.group(1);
-
-            // Search all components for generated outputs matching this variable name
-            List<BpmnComponent.Variable> matchingOutputs = componentLibrary.getComponents().stream()
-                    .filter(component -> component.getGeneratedOutputs() != null)
-                    .flatMap(component -> component.getGeneratedOutputs().stream())
-                    .filter(outputVar -> outputVar.getName().equals(variableName))
-                    .toList();
-
-            String replacement;
-            if (!matchingOutputs.isEmpty()) {
-                if (matchingOutputs.size() > 1) {
-                    LOG.warning(String.format(
-                            "Variable '%s' is a generated output of multiple components %s. Using the first match for resolution.",
-                            variableName,
-                            matchingOutputs.stream().map(BpmnComponent.Variable::getName).toList()));
+    /** Maps a read to the first component output with that name (e.g. {@code reasonCode}), otherwise to the payload. */
+    public static ReadResolver generatedOutputResolver(BpmnComponentLibrary componentLibrary) {
+        return path -> {
+            if (componentLibrary != null) {
+                String root = PayloadPath.root(path);
+                List<BpmnComponent.Variable> matchingOutputs = componentLibrary.getComponents().stream()
+                        .filter(component -> component.getGeneratedOutputs() != null)
+                        .flatMap(component -> component.getGeneratedOutputs().stream())
+                        .filter(output -> output.getName().equals(root) && output.getResolveValue() != null)
+                        .toList();
+                if (!matchingOutputs.isEmpty()) {
+                    if (matchingOutputs.stream().map(BpmnComponent.Variable::getResolveValue).distinct().count() > 1) {
+                        LOG.warning(String.format("Variable '%s' is a generated output of multiple components. Using the first match for resolution.", root));
+                    }
+                    return GeneratedOutputScope.resolveForProducer(matchingOutputs.get(0).getResolveValue(), null) + path.substring(root.length());
                 }
-                String resolveValue = matchingOutputs.get(0).getResolveValue();
-                replacement = withInterpolation ? "${" + resolveValue + "}" : resolveValue;
-            } else {
-                replacement = withInterpolation ? "${payload." + variableName + "}" : "payload." + variableName;
             }
+            return ReadResolver.PAYLOAD.resolve(path);
+        };
+    }
 
-            matcher.appendReplacement(resolved, Matcher.quoteReplacement(replacement));
+    public static String resolveScript(String canonical, BpmnGlobalVariableLibrary globalVariableLibrary, ReadResolver reads, String errorThrowCall) {
+        if (canonical == null || canonical.isEmpty()) return canonical;
+        String resolved = new GroovyCanonicalConverter(globalVariableLibrary).toPayload(canonical, reads);
+        return errorThrowCall == null ? resolved : ScriptCalls.replaceCall(resolved, CANONICAL_THROW, errorThrowCall);
+    }
+
+    public static String resolveExpression(String canonical, String inputName, BpmnGlobalVariableLibrary globalVariableLibrary, ReadResolver reads) {
+        if (canonical == null || canonical.isEmpty()) return canonical;
+        var groovy = new GroovyCanonicalConverter(globalVariableLibrary);
+        if (InputSourceResolver.isConditionInput(inputName)) {
+            return new ExpressionTemplateConverter(groovy).conditionToPayload(canonical, reads);
         }
-        matcher.appendTail(resolved);
-        return resolved.toString();
+        return new ExpressionTemplateConverter(groovy).toPayload(canonical, reads);
     }
 
-    public static String resolveVariableWrites(String inputValue) {
-        return inputValue.replaceAll(VAR_WRITE_PATTERN.pattern(), "payload.$1 = $2");
-    }
-
+    // In the replacement template $1 is the message, which defaults to "" for a messageless throw().
     public static String resolveErrorThrows(String inputValue, String replacement) {
-        return inputValue.replaceAll(THROW_ERROR_PATTERN.pattern(), replacement);
-    }
-
-    public static String resolveGlobalVariableReads(String inputValue, BpmnGlobalVariableLibrary globalVariableLibrary, boolean withInterpolation) {
-        Matcher globalVarMatcher = GLOBAL_VAR_READ_PATTERN.matcher(inputValue);
-        StringBuilder resolvedScript = new StringBuilder();
-        while (globalVarMatcher.find()) {
-            String varName = globalVarMatcher.group(1);
-            String arguments = globalVarMatcher.group(2);
-
-            var globalVar = globalVariableLibrary.getVariableByName(varName)
-                    .orElseThrow(() -> new IllegalArgumentException("Global variable '" + varName + "' not found in library"));
-
-            String resolveValue = globalVar.getResolveValue();
-
-            // Replace argument placeholders with actual arguments
-            if (arguments != null && !arguments.trim().isEmpty()) {
-                String[] args = arguments.split(",");
-                for (int i = 0; i < args.length; i++) {
-                    resolveValue = resolveValue.replace("arg" + (i + 1), args[i].trim());
-                }
-            }
-            if (withInterpolation) {
-                resolveValue = "${" + resolveValue + "}";
-            }
-            globalVarMatcher.appendReplacement(resolvedScript, Matcher.quoteReplacement(resolveValue));
-        }
-        globalVarMatcher.appendTail(resolvedScript);
-        return resolvedScript.toString();
+        return ScriptCalls.replaceCallWithTemplate(inputValue, CANONICAL_THROW, replacement, "\"\"");
     }
 
     public static String stripInterpolationSyntax(String expression) {
@@ -140,210 +137,61 @@ public class BpmnScriptUtils {
 
     public static String stripQuotes(String expression) {
         expression = expression.strip();
-        if ((expression.startsWith("\"") && expression.endsWith("\"")) || (expression.startsWith("'") && expression.endsWith("'"))) {
+        // length() > 1 so a single quote character isn't treated as both its own opening and closing quote
+        boolean quoted = expression.length() > 1
+                && ((expression.startsWith("\"") && expression.endsWith("\"")) || (expression.startsWith("'") && expression.endsWith("'")));
+        if (quoted) {
             return expression.substring(1, expression.length() - 1);
         }
         return expression;
     }
 
-    public static void applyFormatValueToAllInputs(List<ElementNodeInput> nodeInputs, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        if (nodeInputs == null) {
-            return;
-        }
+    // Whether a reverse-rendered value is treated as a script, expression template, or constant comes from the
+    // input's definition, not its content; the source value is kept so an unedited value renders exactly as it was.
+    public static void formatInputValue(ElementNodeInput input, BpmnComponent.InputVariable definition, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
+        String rawValue = input.getValue();
+        BpmnComponentInputSourceType source = InputSourceResolver.resolve(definition, input.getName(), rawValue);
+        input.setVariableSource(source.toString());
+        if (rawValue == null || rawValue.isEmpty()) return;
 
-        for (ElementNodeInput input : nodeInputs) {
-            // Recursively process nested properties
-            if (input.hasProperties()) {
-                applyFormatValueToAllInputs(input.getProperties(), componentLibrary, globalVariableLibrary);
-            } else {
-                formatInputValue(input, componentLibrary, globalVariableLibrary);
-            }
-        }
+        input.setRawValue(rawValue);
+        var groovy = new GroovyCanonicalConverter(globalVariableLibrary);
+        String canonical = switch (source) {
+            case SCRIPT -> groovy.toCanonical(rawValue)
+                    .map(script -> ScriptCalls.replaceCall(script, errorThrowCall(componentLibrary), CANONICAL_THROW))
+                    .orElseGet(() -> {
+                        input.setRawPassthrough(true);
+                        return rawValue;
+                    });
+            case EXPRESSION -> InputSourceResolver.isConditionInput(input.getName())
+                    ? new ExpressionTemplateConverter(groovy).conditionToCanonical(rawValue)
+                    : new ExpressionTemplateConverter(groovy).toCanonical(rawValue);
+            case CONSTANT -> rawValue;
+        };
+        input.setValue(canonical);
     }
 
     public static void formatInputValue(ElementNodeInput input, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        String originalValue = input.getValue();
+        formatInputValue(input, null, componentLibrary, globalVariableLibrary);
+    }
 
-        if (originalValue == null || originalValue.isEmpty()) {
-            return;
-        }
-
-        String formattedValue = formatValue(originalValue, componentLibrary, globalVariableLibrary);
-        input.setValue(formattedValue);
-
-        if (!originalValue.equals(formattedValue) && !BpmnComponentInputSourceType.CONSTANT.toString().equals(input.getVariableSource())) {
-            if (isExpression(formattedValue)) {
-                input.setVariableSource("EXPRESSION");
+    public static void formatInputs(List<ElementNodeInput> inputs, List<BpmnComponent.InputVariable> definitions, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
+        if (inputs == null) return;
+        for (ElementNodeInput input : inputs) {
+            BpmnComponent.InputVariable definition = definitions == null ? null : definitions.stream()
+                    .filter(d -> d.getName().equals(input.getName()))
+                    .findFirst()
+                    .orElse(null);
+            if (input.hasProperties()) {
+                formatInputs(input.getProperties(), definition == null ? null : definition.getProperties(), componentLibrary, globalVariableLibrary);
             } else {
-                input.setVariableSource("SCRIPT");
+                formatInputValue(input, definition, componentLibrary, globalVariableLibrary);
             }
         }
     }
 
-    /**
-     * Determines if a value is a simple EXPRESSION or a complex SCRIPT.
-     * EXPRESSION: Single-line with only a getVariable()/getGlobalVariable() call
-     * SCRIPT: Multi-line or contains setVariable
-     */
-    public static boolean isExpression(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return false;
-        }
-
-        if (value.contains("\n")) {
-            return false;
-        }
-
-        if (value.contains("setVariable(")) {
-            return false;
-        }
-        return value.contains("getVariable(") || value.contains("getGlobalVariable(");
-    }
-
-    public static String formatValue(String inputValue, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        if (inputValue == null) return null;
-
-        // 1. Global variables usage
-        String result = reverseResolveGlobalVariables(inputValue, globalVariableLibrary);
-
-        // 2. Automatically generated node outputs
-        // ${takCompletionPayload.reasonCode} -> getVariable('reasonCode')
-        result = reverseResolveNodeOutputs(result, componentLibrary);
-
-        // 3. Error throws
-        // throw new Exception(msg) -> throw(msg)
-        result = reverseResolveErrorThrows(result);
-
-        // 4. Payload Setters (Assignments) - MUST BE DONE BEFORE GETTERS
-        // payload.x = y -> setVariable('x', y, 'Type')
-        result = reverseResolveVariableWrites(result);
-
-        // 5. Variable Interpolation with nested properties
-        // ${payload.event.entity.namespace} -> getVariable('event.entity.namespace')
-        // ${payload.x} -> getVariable('x')
-        result = reverseResolveVariableReads(result);
-
-        return result;
-    }
-
-    private static String reverseResolveVariableWrites(String inputValue) {
-        return VAR_PAYLOAD_WRITE_PATTERN
-                .matcher(inputValue)
-                .replaceAll(mr -> {
-                    String field = mr.group(1);
-                    String value = mr.group(2).trim();
-                    String type = inferType(value);
-                    return Matcher.quoteReplacement(String.format("setVariable('%s', %s, '%s')", field, value, type));
-                });
-    }
-
-    private static String reverseResolveVariableReads(String inputValue) {
-        String result = VAR_INTERPOLATED_PAYLOAD_READ_PATTERN
-                .matcher(inputValue)
-                .replaceAll(mr -> Matcher.quoteReplacement(String.format("getVariable('%s')", mr.group(1))));
-        return VAR_PAYLOAD_READ_PATTERN
-                .matcher(result)
-                .replaceAll(mr -> Matcher.quoteReplacement(String.format("getVariable('%s')", mr.group(1))));
-    }
-
-    private static String reverseResolveGlobalVariables(String inputValue, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        if (inputValue == null || inputValue.isEmpty() || globalVariableLibrary == null) {
-            return inputValue;
-        }
-
-        String result = inputValue;
-
-        // Sort global variables by resolveValue length descending to match longer (more specific) patterns first
-        List<BpmnGlobalVariable> sortedVars = globalVariableLibrary.getComponents().stream()
-                .filter(gv -> gv.getResolveValue() != null && !gv.getResolveValue().isEmpty())
-                .sorted((a, b) -> Integer.compare(b.getResolveValue().length(), a.getResolveValue().length()))
-                .toList();
-
-        for (var globalVar : sortedVars) {
-            String resolveValue = globalVar.getResolveValue();
-            String varName = globalVar.getName();
-            List<BpmnGlobalVariable.GlobalVariableArgument> args = globalVar.getArguments();
-            boolean hasArgs = args != null && !args.isEmpty();
-
-            if (hasArgs) {
-                // Build a regex from the resolveValue by replacing arg placeholders with capture groups
-                // e.g. "engineUtils.parseJsonString(arg1)" -> "engineUtils\.parseJsonString\((.+?)\)"
-                String regexPattern = Pattern.quote(resolveValue);
-                for (int i = 0; i < args.size(); i++) {
-                    String argPlaceholder = "arg" + (i + 1);
-                    // Replace the quoted placeholder with a capture group
-                    regexPattern = regexPattern.replace("\\Q" + argPlaceholder + "\\E", "\\E(.+?)\\Q");
-                    // Also handle case where placeholder appears without separate quoting boundaries
-                    regexPattern = regexPattern.replace(argPlaceholder, "\\E(.+?)\\Q");
-                }
-                // Clean up empty quote blocks
-                regexPattern = regexPattern.replace("\\Q\\E", "");
-
-                Pattern pattern = Pattern.compile(regexPattern);
-                Matcher matcher = pattern.matcher(result);
-                StringBuilder sb = new StringBuilder();
-
-                while (matcher.find()) {
-                    StringBuilder argList = new StringBuilder();
-                    for (int i = 1; i <= matcher.groupCount(); i++) {
-                        if (i > 1) argList.append(", ");
-                        argList.append(matcher.group(i).trim());
-                    }
-                    String replacement = String.format("getGlobalVariable('%s', [%s])", varName, argList);
-                    matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-                }
-                matcher.appendTail(sb);
-                result = sb.toString();
-            } else {
-                // Simple replacement for global variables without arguments
-                result = result.replace("${" + resolveValue + "}", "getGlobalVariable('" + varName + "', [])");
-                result = result.replace(resolveValue, "getGlobalVariable('" + varName + "', [])");
-            }
-        }
-
-        return result;
-    }
-
-    private static String reverseResolveNodeOutputs(String inputValue, BpmnComponentLibrary componentLibrary) {
-        if (inputValue == null || inputValue.isEmpty() || componentLibrary == null) {
-            return inputValue;
-        }
-
-        // Collect all generated outputs across all components, sorted by resolveValue length descending to match longer (more specific) patterns first
-        var allOutputs = componentLibrary.getComponents().stream()
-                .filter(component -> component.getGeneratedOutputs() != null)
-                .flatMap(component -> component.getGeneratedOutputs().stream())
-                .filter(output -> output.getResolveValue() != null && !output.getResolveValue().isEmpty())
-                .sorted((a, b) -> Integer.compare(b.getResolveValue().length(), a.getResolveValue().length()))
-                .toList();
-
-        String result = inputValue;
-        for (var outputVar : allOutputs) {
-            String resolveValue = outputVar.getResolveValue();
-            String varName = outputVar.getName();
-
-            // Handle interpolation syntax first: ${resolveValue} -> getVariable('varName')
-            result = result.replace("${" + resolveValue + "}", "getVariable('" + varName + "')");
-            // Handle plain resolveValue -> getVariable('varName')
-            result = result.replace(resolveValue, "getVariable('" + varName + "')");
-        }
-
-        return result;
-    }
-
-    private static String reverseResolveErrorThrows(String inputValue) {
-        // throw new Exception(msg) -> throw(msg)
-        return inputValue.replaceAll("throw\\s+new\\s+Exception\\s*\\(\\s*(.+?)\\s*\\)", "throw($1)");
-    }
-
-    private static String inferType(String value) {
-        if (value.matches("-?\\d+")) return "Integer";
-        if (value.matches("-?\\d+\\.\\d+")) return "Double";
-        if (value.equals("true") || value.equals("false")) return "Boolean";
-        if (value.startsWith("[")) return "Array";
-        if (value.startsWith("{")) return "Object";
-        if (value.startsWith("\"") || value.startsWith("'")) return "String";
-        return "String";
+    private static String errorThrowCall(BpmnComponentLibrary componentLibrary) {
+        return componentLibrary == null ? "throw new Exception" : componentLibrary.getErrorThrowCall();
     }
 
     /**
@@ -359,23 +207,25 @@ public class BpmnScriptUtils {
             return;
         }
 
+        Map<String, Integer> occurrences = new HashMap<>();
         for (ElementNodeInput input : inputs) {
-            applyIsProvidedRecursive(input, "", unresolvedInputKeys, elementDefinition, idPropertyName);
+            applyIsProvidedRecursive(input, "", unresolvedInputKeys, elementDefinition, idPropertyName, occurrences);
         }
     }
 
-    private static void applyIsProvidedRecursive(ElementNodeInput input, String parentKey, Set<String> unresolvedInputKeys, BpmnComponent component, String idPropertyName) {
-        String segment = buildInputKeySegment(input, component, idPropertyName);
+    private static void applyIsProvidedRecursive(ElementNodeInput input, String parentKey, Set<String> unresolvedInputKeys, BpmnComponent component, String idPropertyName, Map<String, Integer> occurrences) {
+        String segment = buildInputKeySegment(input, component, idPropertyName, occurrences);
 
         if (input.hasProperties()) {
             String inputKey = buildFullInputKey(parentKey, segment);
 
+            Map<String, Integer> propertyOccurrences = new HashMap<>();
             for (ElementNodeInput prop : input.getProperties()) {
                 if (idPropertyName != null && idPropertyName.equals(prop.getName())) {
                     prop.setIsProvided(true);
                     continue;
                 }
-                applyIsProvidedRecursive(prop, inputKey, unresolvedInputKeys, component, idPropertyName);
+                applyIsProvidedRecursive(prop, inputKey, unresolvedInputKeys, component, idPropertyName, propertyOccurrences);
             }
         } else {
             String inputKey = buildFullInputKey(parentKey, segment);
@@ -383,7 +233,8 @@ public class BpmnScriptUtils {
         }
     }
 
-    public static String buildInputKeySegment(ElementNodeInput input, BpmnComponent component, String idPropertyName) {
+    // occurrences disambiguates repeating array entries with no stable id (mirrors InputKeys.keysFor).
+    public static String buildInputKeySegment(ElementNodeInput input, BpmnComponent component, String idPropertyName, Map<String, Integer> occurrences) {
         String alias = resolveInputAlias(input.getName(), component);
 
         if (input.hasProperties() && idPropertyName != null) {
@@ -392,7 +243,8 @@ public class BpmnScriptUtils {
                 return alias + "[" + stableId + "]";
             }
         }
-        return alias;
+        int occurrence = occurrences.merge(alias, 1, Integer::sum);
+        return occurrence == 1 ? alias : alias + "#" + occurrence;
     }
 
     private static String buildFullInputKey(String parentKey, String segment) {

@@ -54,7 +54,12 @@ public class ReverseRenderIntermediateModel<TModel, TIntermediateModel extends I
         final String serializedIntermediateModel = generatedIntermediateModel.getValue().serialize();
         recordAudit("reverse-render", serializedIntermediateModel);
 
-        return outboundSignal(getSuccessSignalId())
+        final var signal = outboundSignal(getSuccessSignalId());
+        if (generatedIntermediateModel.getValue() instanceof ReverseRenderSnapshotProvider<?> provider && provider.getReverseRenderSnapshot() != null) {
+            signal.withPayloadData(MultiLevelModelStandardPayloadData.ReverseRenderSnapshot, provider.getReverseRenderSnapshot());
+        }
+
+        return signal
                 .withPayloadData(MultiLevelModelStandardPayloadData.Model, model.getValue())
                 .withPayloadData(MultiLevelModelStandardPayloadData.ReverseRenderedIntermediateModel.toString(), generatedIntermediateModel.getValue())
                 .withPayloadData(MultiLevelModelStandardPayloadData.SerializedReverseRender.toString(), serializedIntermediateModel)

@@ -17,6 +17,7 @@ import java.util.List;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.MESSAGE_START_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateMessage;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.restoreIdIfAvailable;
 
 public class MessageStartEventNode extends ElementNode {
 
@@ -46,10 +47,12 @@ public class MessageStartEventNode extends ElementNode {
         var messageEventDefinition = modelInstance.newInstance(MessageEventDefinition.class);
         if (inputs != null) {
             findInput(MESSAGE_REF).ifPresent(input -> {
-                String messageId = input.getValue();
-                Message message = resolveOrCreateMessage(modelInstance, messageId);
+                String messageName = input.getValue();
+                String preferredMessageId = findInput(MESSAGE_ELEMENT_ID).map(ElementNodeInput::getValue).orElse(null);
+                Message message = resolveOrCreateMessage(modelInstance, messageName, preferredMessageId);
                 messageEventDefinition.setMessage(message);
             });
+            findInput(EVENT_DEFINITION_ID).ifPresent(input -> restoreIdIfAvailable(modelInstance, messageEventDefinition, input.getValue()));
         }
         element.addChildElement(messageEventDefinition);
 
@@ -78,6 +81,12 @@ public class MessageStartEventNode extends ElementNode {
                     Message msg = msgDef.getMessage();
                     if (msg != null) {
                         addInputInReverseRender(inputs, MESSAGE_REF, msg.getName());
+                        if (msg.getId() != null) {
+                            addInputInReverseRender(inputs, MESSAGE_ELEMENT_ID, msg.getId());
+                        }
+                    }
+                    if (msgDef.getId() != null) {
+                        addInputInReverseRender(inputs, EVENT_DEFINITION_ID, msgDef.getId());
                     }
                 }
             }

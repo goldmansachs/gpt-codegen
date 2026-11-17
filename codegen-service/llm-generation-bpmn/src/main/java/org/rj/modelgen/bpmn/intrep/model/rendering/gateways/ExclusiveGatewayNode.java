@@ -15,9 +15,8 @@ import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.GATEWAY_EXCLUSIVE;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.GatewayConstants.*;
@@ -51,16 +50,16 @@ public class ExclusiveGatewayNode extends ElementNode implements ConditionalGate
     @JsonIgnore
     public <B extends AbstractFlowNodeBuilder<B, E>, E extends FlowNode> void renderConditionalConnections(AbstractFlowNodeBuilder<B, E> builder, ElementConnection connection, String connectionId, B outboundConnection) {
         String defaultTargetNodeId = getDefaultTargetNodeId();
-        Map<String, String> conditions = getConditions();
+        List<GatewayCondition> conditions = getConditions();
 
         // Set default sequence flow on the gateway node only if all conditions do not have an expression
-        boolean allConditionsHaveExpressions = conditions.size() > 1 && conditions.values().stream().allMatch(expr -> expr != null && !expr.isBlank());
+        boolean allConditionsHaveExpressions = conditions.size() > 1 && conditions.stream().allMatch(c -> c.expression() != null && !c.expression().isBlank());
 
         if (!allConditionsHaveExpressions && defaultTargetNodeId != null && !defaultTargetNodeId.isBlank() && connection.getTargetNode().equals(defaultTargetNodeId)) {
             builder.getElement().setAttributeValue(DEFAULT, connectionId);
         }
 
-        outboundConnection.condition(connection.getDescription(), conditions.getOrDefault(connection.getTargetNode(), ""));
+        ConditionalGateway.applyCondition(outboundConnection, connection, connectionId, ConditionalGateway.conditionFor(this, connection));
     }
 
     // Convenience methods
@@ -78,18 +77,18 @@ public class ExclusiveGatewayNode extends ElementNode implements ConditionalGate
     }
 
     @JsonIgnore
-    public Map<String, String> getConditions() {
-        Map<String, String> conditionsMap = new HashMap<>();
+    public List<GatewayCondition> getConditions() {
+        List<GatewayCondition> conditions = new ArrayList<>();
 
         for (ElementNodeInput condition : findAllInputs(CONDITIONS)) {
             var targetNodeId = condition.findProperty(TARGET_NODE_ID);
             var conditionExpression = condition.findProperty(CONDITION_EXPRESSION);
 
             if (targetNodeId.isPresent() && conditionExpression.isPresent()) {
-                conditionsMap.put(targetNodeId.get().getValue(), conditionExpression.get().getValue());
+                conditions.add(new GatewayCondition(targetNodeId.get().getValue(), conditionExpression.get().getValue()));
             }
         }
 
-        return conditionsMap;
+        return conditions;
     }
 }

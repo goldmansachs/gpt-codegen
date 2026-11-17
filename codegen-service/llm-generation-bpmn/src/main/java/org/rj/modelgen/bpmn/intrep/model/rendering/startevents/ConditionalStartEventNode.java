@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.CONDITIONAL_START_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 public class ConditionalStartEventNode extends ElementNode {
 
@@ -47,6 +48,7 @@ public class ConditionalStartEventNode extends ElementNode {
             findInput(CONDITION_EXPRESSION).ifPresent(input -> {
                 var condition = modelInstance.newInstance(Condition.class);
                 condition.setTextContent(input.getValue());
+                markAsFormalExpression(condition.getDomElement());
                 conditionalEventDefinition.setCondition(condition);
             });
         }
@@ -63,6 +65,7 @@ public class ConditionalStartEventNode extends ElementNode {
             var conditionalDef = modelInstance.newInstance(ConditionalEventDefinition.class);
             var condition = modelInstance.newInstance(Condition.class);
             condition.setTextContent(input.getValue());
+            markAsFormalExpression(condition.getDomElement());
             conditionalDef.setCondition(condition);
             builder.getElement().addChildElement(conditionalDef);
         });
@@ -80,7 +83,7 @@ public class ConditionalStartEventNode extends ElementNode {
             for (EventDefinition ed : startEvent.getEventDefinitions()) {
                 if (ed instanceof ConditionalEventDefinition condDef) {
                     if (condDef.getCondition() != null) {
-                        addInputInReverseRender(inputs, CONDITION_EXPRESSION, condDef.getCondition().getTextContent());
+                        addInputInReverseRender(inputs, CONDITION_EXPRESSION, condDef.getCondition().getRawTextContent());
                     }
                 }
             }

@@ -14,6 +14,7 @@ import org.rj.modelgen.bpmn.intrep.model.ElementNode;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
 
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,12 +47,17 @@ public class ProcessConfigNode extends ElementNode {
 
         if (inputs != null) {
             this.inputs.forEach(input -> {
-                if (ATTRIBUTES.contains(input.getName())) {
+                if (ATTRIBUTES.contains(input.getName()) && !isImpliedByProcessElement(process, input)) {
                     String attrName = getAttrName(input, elementDefinition);
                     process.setAttributeValueNs(namespace, attrName, input.getValue());
                 }
             });
         }
+    }
+
+    // Reverse rendering falls back to the process element id, so the process id only needs storing when it differs
+    protected static boolean isImpliedByProcessElement(Process process, ElementNodeInput input) {
+        return PROCESS_ID.equals(input.getName()) && Objects.equals(input.getValue(), process.getId());
     }
 
     public void configureProcess(Process process, String namespace) {

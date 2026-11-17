@@ -16,6 +16,8 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.TIMER_START_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.restoreIdIfAvailable;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 public class TimerStartEventNode extends ElementNode {
 
@@ -47,13 +49,22 @@ public class TimerStartEventNode extends ElementNode {
             findInput(TIMER_DURATION).ifPresent(input -> {
                 var duration = modelInstance.newInstance(TimeDuration.class);
                 duration.setTextContent(input.getValue());
+                markAsFormalExpression(duration.getDomElement());
                 timerEventDefinition.setTimeDuration(duration);
             });
             findInput(TIMER_DATE).ifPresent(input -> {
                 var timeDate = modelInstance.newInstance(TimeDate.class);
                 timeDate.setTextContent(input.getValue());
+                markAsFormalExpression(timeDate.getDomElement());
                 timerEventDefinition.setTimeDate(timeDate);
             });
+            findInput(TIMER_CYCLE).ifPresent(input -> {
+                var timeCycle = modelInstance.newInstance(TimeCycle.class);
+                timeCycle.setTextContent(input.getValue());
+                markAsFormalExpression(timeCycle.getDomElement());
+                timerEventDefinition.setTimeCycle(timeCycle);
+            });
+            findInput(EVENT_DEFINITION_ID).ifPresent(input -> restoreIdIfAvailable(modelInstance, timerEventDefinition, input.getValue()));
         }
         element.addChildElement(timerEventDefinition);
 
@@ -66,6 +77,7 @@ public class TimerStartEventNode extends ElementNode {
     public void configureEventSubProcessStart(StartEventBuilder builder, BpmnModelInstance modelInstance) {
         findInput(TIMER_DURATION).ifPresent(input -> builder.timerWithDuration(input.getValue()));
         findInput(TIMER_DATE).ifPresent(input -> builder.timerWithDate(input.getValue()));
+        findInput(TIMER_CYCLE).ifPresent(input -> builder.timerWithCycle(input.getValue()));
         boolean interrupting = findInput(IS_INTERRUPTING)
                 .map(i -> Boolean.parseBoolean(i.getValue())).orElse(true);
         builder.interrupting(interrupting);
@@ -80,10 +92,16 @@ public class TimerStartEventNode extends ElementNode {
             for (EventDefinition ed : startEvent.getEventDefinitions()) {
                 if (ed instanceof TimerEventDefinition timerDef) {
                     if (timerDef.getTimeDuration() != null) {
-                        addInputInReverseRender(inputs, TIMER_DURATION, timerDef.getTimeDuration().getTextContent());
+                        addInputInReverseRender(inputs, TIMER_DURATION, timerDef.getTimeDuration().getRawTextContent());
                     }
                     if (timerDef.getTimeDate() != null) {
-                        addInputInReverseRender(inputs, TIMER_DATE, timerDef.getTimeDate().getTextContent());
+                        addInputInReverseRender(inputs, TIMER_DATE, timerDef.getTimeDate().getRawTextContent());
+                    }
+                    if (timerDef.getTimeCycle() != null) {
+                        addInputInReverseRender(inputs, TIMER_CYCLE, timerDef.getTimeCycle().getRawTextContent());
+                    }
+                    if (timerDef.getId() != null) {
+                        addInputInReverseRender(inputs, EVENT_DEFINITION_ID, timerDef.getId());
                     }
                 }
             }

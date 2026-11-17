@@ -90,6 +90,23 @@ public class ModelInterfaceStateMachineTest {
         Assertions.assertFalse(result.isSuccessful());
     }
 
+    @Test
+    public void testFailedStateReportsItsCauseChain() throws Exception {
+        final ModelInterfaceState stateA = new ExecuteLogic() {
+            @Override
+            protected Mono<Result<Void, String>> executeLogic() {
+                return Mono.error(new IllegalStateException("DOM document is not valid", new IllegalArgumentException("cvc-elt.4.2: Cannot resolve the type")));
+            }
+        }.withOverriddenId("A");
+
+        final var model = new ModelInterfaceStateMachine(ModelInterfaceStateMachine.class, null, List.of(stateA), new ModelInterfaceTransitionRules(List.of()));
+
+        final var result = model.execute("A", StandardSignals.SUCCESS, new ModelInterfaceInputPayload("session-1", "request", null)).block();
+
+        Assertions.assertFalse(result.isSuccessful());
+        Assertions.assertEquals("DOM document is not valid: cvc-elt.4.2: Cannot resolve the type", result.getResult().getLastError());
+    }
+
     private ModelInterfaceStateMachine createBasicModel() {
         final var states = List.of(testState("A"), testState("B"), testState("C"));
         final var rules = new ModelInterfaceTransitionRules(List.of(

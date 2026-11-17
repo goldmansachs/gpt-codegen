@@ -11,6 +11,7 @@ public enum MultiLevelModelStandardPayloadData {
     AddPlaceholdersForUnknownActions,
     SerializedReverseRender,
     ReverseRenderedIntermediateModel,
+    ReverseRenderSnapshot,
     ScopedDetailLevelModel,
     ImpactAnalysis,
     ImpactAnalysisMaskingInstructions,

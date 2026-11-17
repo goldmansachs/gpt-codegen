@@ -2,10 +2,7 @@ package org.rj.modelgen.bpmn.models.generation.validation;
 
 import groovy.lang.GroovyShell;
 import org.apache.commons.lang3.StringUtils;
-import org.codehaus.groovy.ast.ASTNode;
-import org.codehaus.groovy.ast.builder.AstBuilder;
 import org.codehaus.groovy.ast.expr.*;
-import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.ExpressionStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
 import org.codehaus.groovy.control.*;
@@ -16,19 +13,30 @@ import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibra
 import org.rj.modelgen.bpmn.component.common.BpmnComponentInputSourceType;
 import org.rj.modelgen.bpmn.intrep.model.*;
 import org.rj.modelgen.bpmn.intrep.model.rendering.gateways.ConditionalGateway;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.RenderBaseline;
 import org.rj.modelgen.bpmn.intrep.model.rendering.gateways.*;
+import org.rj.modelgen.bpmn.script.PayloadPath;
+import org.rj.modelgen.bpmn.script.ReadResolver;
+import org.rj.modelgen.bpmn.script.SafeGroovyCompiler;
+import org.rj.modelgen.bpmn.script.VariableReference;
 import org.rj.modelgen.llm.validation.beans.IntermediateModelValidationError;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.INPUT_MAPPING;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.OUTPUT_MAPPING;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.SOURCE;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.SOURCE_EXPRESSION;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_VAR_ATTR;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.RESPONSE_VAR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerConstants.EXIT_SCRIPT_INPUT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.*;
-import static org.rj.modelgen.bpmn.generation.BpmnConstants.Patterns.*;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_CALL_NODE;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_ID;
@@ -40,14 +48,14 @@ import static org.rj.modelgen.llm.util.ValidationUtils.identifyNumberOfRoots;
 
 public class ValidateBpmnModel {
 
-    private static final String COMMA_DELIMITER = ",";
     private static final List<String> NODES_TO_IGNORE = List.of(PROCESS_CONFIG, SUBPROCESS);
 
     private BpmnIntermediateModel model;
     private BpmnGlobalVariableLibrary globalVariableLibrary;
     private BpmnComponentLibrary componentLibrary;
     private List<IntermediateModelValidationError> invalidMessages;
-    private final GroovyShell shell = new GroovyShell();
+    private RenderBaseline baseline = RenderBaseline.none();
+    private final GroovyShell shell = new GroovyShell(SafeGroovyCompiler.configuration());
 
     public ValidateBpmnModel(BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         this.globalVariableLibrary = globalVariableLibrary;
@@ -56,6 +64,16 @@ public class ValidateBpmnModel {
 
     public List<IntermediateModelValidationError> validate(BpmnIntermediateModel model, Set<PayloadVariable> startingPayload) {
         return validate(model, startingPayload, false);
+    }
+
+    public List<IntermediateModelValidationError> validate(BpmnIntermediateModel model, Set<PayloadVariable> startingPayload,
+                                                          boolean isSubprocessDL, RenderBaseline baseline) {
+        this.baseline = baseline;
+        try {
+            return validate(model, startingPayload, isSubprocessDL);
+        } finally {
+            this.baseline = RenderBaseline.none();
+        }
     }
 
     public List<IntermediateModelValidationError> validate(BpmnIntermediateModel model, Set<PayloadVariable> startingPayload, boolean isSubprocessDL) {
@@ -74,6 +92,7 @@ public class ValidateBpmnModel {
             validateNodeConnections(node);
             validateNodeConnectionsRules(node);
             validateBoundaryEvents(node);
+            validateCallActivityMappings(node);
         }
         identifyOrphanedNodes();
 
@@ -187,8 +206,8 @@ public class ValidateBpmnModel {
                     invalidMessages.add(new IntermediateModelValidationError(String.format("Node '%s' has a primitive type input '%s' but the input definition is an object type with properties", node.getId(), path), node.getId()));
                     continue;
                 }
-                // Input value can be empty only if it's explicitly provided as empty string in the runbook or if its default value is empty string
-                if (input.getValue().isEmpty() && !input.getIsProvided() && (inputDefinition.getDefaultValue() == null || !inputDefinition.getDefaultValue().isEmpty())) {
+                // A mandatory input can be empty only if it's explicitly provided as empty string in the runbook or if its default value is empty string
+                if (inputDefinition.isMandatory() && (input.getValue() == null || input.getValue().isEmpty()) && !input.getIsProvided() && (inputDefinition.getDefaultValue() == null || !inputDefinition.getDefaultValue().isEmpty())) {
                     invalidMessages.add(new IntermediateModelValidationError(String.format("Node '%s' has an empty value for input '%s'", node.getId(), path), node.getId()));
                 }
                 // If the input is enum and constant, it must have a valid value
@@ -202,6 +221,10 @@ public class ValidateBpmnModel {
                 }
             }
         }
+    }
+
+    private boolean isAbsentFromSourceAndNode(ElementNode node, String inputName) {
+        return baseline.sourceLackedInput(node.getId(), node.getElementType(), inputName) && node.findInput(inputName).isEmpty();
     }
 
     private void validateRequiredInputs(ElementNode node) {
@@ -226,6 +249,7 @@ public class ValidateBpmnModel {
         }
 
         for (var inputDefinition : component.get().getRequiredInputs()) {
+            if (isAbsentFromSourceAndNode(node, inputDefinition.getName())) continue;
             List<ElementNodeInput> inputs = node.getInputs() == null
                     ? new ArrayList<>()
                     : node.getInputs().stream()
@@ -233,6 +257,21 @@ public class ValidateBpmnModel {
                       .toList();
 
             validateNodeInputValuesMatchDefinition(node, inputs, inputDefinition, inputDefinition.getName());
+        }
+    }
+
+    // A target-only mapping is schema-valid but renders a camunda:in/out with no source, so it maps nothing.
+    private void validateCallActivityMappings(ElementNode node) {
+        if (!TASK_CALL_ACTIVITY_TASK.equals(node.getElementType()) || node.getInputs() == null) return;
+        for (ElementNodeInput mapping : node.getInputs()) {
+            if (!INPUT_MAPPING.equals(mapping.getName()) && !OUTPUT_MAPPING.equals(mapping.getName())) continue;
+            boolean hasSource = mapping.findPropertyValueOrDefault(SOURCE, null) != null
+                    || mapping.findPropertyValueOrDefault(SOURCE_EXPRESSION, null) != null;
+            if (!hasSource) {
+                invalidMessages.add(new IntermediateModelValidationError(String.format(
+                        "Call activity node '%s' has a '%s' mapping with a target but no source or sourceExpression, so it maps nothing.",
+                        node.getId(), mapping.getName()), node.getId()));
+            }
         }
     }
 
@@ -512,8 +551,7 @@ public class ValidateBpmnModel {
             }
             if (node instanceof ConditionalGateway conditionalGateway) {
                 String defaultTargetNodeName = conditionalGateway.getDefaultTargetNodeId();
-                Map<String, String> conditions = conditionalGateway.getConditions();
-                if (conditions == null) conditions = Map.of();
+                List<ConditionalGateway.GatewayCondition> conditions = Optional.ofNullable(conditionalGateway.getConditions()).orElseGet(List::of);
 
                 // Validate that default node and conditions are mapped to existing nodes. Merge gateways with one outgoing connection do not need to have default node or conditions defined
                 if (connectedTo.size() > 1) {
@@ -524,14 +562,14 @@ public class ValidateBpmnModel {
                     }
                 }
 
-                for (String conditionTargetNode : conditions.keySet()) {
+                for (String conditionTargetNode : conditions.stream().map(ConditionalGateway.GatewayCondition::targetNodeId).distinct().toList()) {
                     if (connectedTo.stream().noneMatch(c -> c.getTargetNode().equals(conditionTargetNode))) {
                         invalidMessages.add(new IntermediateModelValidationError(String.format("Gateway node '%s' has a condition target node '%s' which is not among its outgoing connections. All condition target nodes must be one of the outgoing connections.", node.getId(), conditionTargetNode), node.getId()));
                     }
                 }
 
                 // If there are multiple branches, then only one is allowed to have no condition expression (default path)
-                List<String> emptyConditionExpressions = conditions.values().stream().filter(String::isEmpty).toList();
+                List<String> emptyConditionExpressions = conditions.stream().map(ConditionalGateway.GatewayCondition::expression).filter(String::isEmpty).toList();
                 if (conditions.size() > 1 && emptyConditionExpressions.size() > 1) {
                     invalidMessages.add(new IntermediateModelValidationError(String.format("Gateway node '%s' has multiple condition expressions but %d of them are empty. Only one condition expression can be empty and it should match the default path.", node.getId(), emptyConditionExpressions.size()), node.getId()));
                 }
@@ -555,26 +593,27 @@ public class ValidateBpmnModel {
 
     private void validateConstantInput(ElementNode node, ElementNodeInput input, String inputPath) {
         String constantValue = input.getValue().strip();
+        List<VariableReference> references = retrieveLiteralReferences(constantValue);
 
         // Do not allow variable writes in constant inputs
-        List<PayloadVariable> writtenVariables = retrieveWriteVariables(constantValue);
+        List<String> writtenVariables = references.stream().filter(r -> r.type() != null).map(VariableReference::path).toList();
         if (!writtenVariables.isEmpty()) {
             invalidMessages.add(new IntermediateModelValidationError(String.format("Input '%s' in node '%s' is a CONSTANT input but its value stores variables [%s] using setVariable(). CONSTANT inputs cannot write variables. Change its type to SCRIPT (if the input definition allows this type) or provide a valid CONSTANT value.",
-                    inputPath, node.getId(), String.join(", ", writtenVariables.stream().map(PayloadVariable::getName).toList())), node.getId()));
+                    inputPath, node.getId(), String.join(", ", writtenVariables)), node.getId()));
         }
 
         // Do not allow variable reads in constant inputs
-        List<PayloadVariable> readVariables = retrieveReadVariables(constantValue);
+        List<String> readVariables = references.stream().filter(r -> r.type() == null).map(VariableReference::path).toList();
         if (!readVariables.isEmpty()) {
             invalidMessages.add(new IntermediateModelValidationError(String.format("Input '%s' in node '%s' is a CONSTANT input but its value reads variables [%s] using getVariable(). CONSTANT inputs cannot read variables. Change its type to EXPRESSION or SCRIPT (if the input definition allows this type) or provide a valid CONSTANT value.",
-                    inputPath, node.getId(), String.join(", ", readVariables.stream().map(PayloadVariable::getName).toList())), node.getId()));
+                    inputPath, node.getId(), String.join(", ", readVariables)), node.getId()));
         }
 
         // Do not allow global variable reads in constant inputs
-        List<PayloadVariable> readGlobalVariables = retrieveGlobalVariables(constantValue, globalVariableLibrary);
+        List<String> readGlobalVariables = retrieveLiteralGlobalVariableCalls(constantValue).stream().map(Map.Entry::getKey).toList();
         if (!readGlobalVariables.isEmpty()) {
             invalidMessages.add(new IntermediateModelValidationError(String.format("Input '%s' in node '%s' is a CONSTANT input but its value reads global variables [%s] using getGlobalVariable(). CONSTANT inputs cannot read global variables. Change its type to EXPRESSION or SCRIPT (if the input definition allows this type) or provide a valid CONSTANT value.",
-                    inputPath, node.getId(), String.join(", ", readGlobalVariables.stream().map(PayloadVariable::getName).toList())), node.getId()));
+                    inputPath, node.getId(), String.join(", ", readGlobalVariables)), node.getId()));
         }
     }
 
@@ -589,10 +628,8 @@ public class ValidateBpmnModel {
         }
 
         validateVariableReads(node, input, inputPath, startingPayload, nodePayload);
-        expression = resolveVariableReadsAsPayloadVar(expression, true);
-
         validateGlobalVariableReads(node, input, inputPath);
-        expression = resolveGlobalVariableReads(expression, globalVariableLibrary, true);
+        expression = resolveExpression(expression, input.getName(), globalVariableLibrary, ReadResolver.PAYLOAD);
         validateExpression(node, inputPath, expression);
     }
 
@@ -611,11 +648,7 @@ public class ValidateBpmnModel {
         }
 
         try {
-            AstBuilder astBuilder = new AstBuilder();
-            List<ASTNode> astNodes = astBuilder.buildFromString(CompilePhase.CONVERSION, expression);
-
-            var astNode = astNodes.get(0);
-            List<Statement> statements = ((BlockStatement) astNode).getStatements();
+            List<Statement> statements = SafeGroovyCompiler.parse(expression).getStatementBlock().getStatements();
 
             if (statements.size() == 1) {
                 Statement statement = statements.get(0);
@@ -650,14 +683,8 @@ public class ValidateBpmnModel {
 
         script = replaceNewLines(script);
 
-        // Check for variable writes
-        List<PayloadVariable> writtenVariables = retrieveWriteVariables(script);
-        script = resolveVariableWrites(script);
-
-        // Check for variable reads
         boolean isScriptValid = validateVariableReads(node, input, inputPath, startingPayload, nodePayload) && validateGlobalVariableReads(node, input, inputPath);
-        script = resolveVariableReadsAsPayloadVar(script, false);
-        script = resolveGlobalVariableReads(script, globalVariableLibrary, false);
+        script = resolveScript(script, globalVariableLibrary, ReadResolver.PAYLOAD, null);
 
         // Replace throw(...) but don't use valid Groovy exception syntax as it would throw actual exception during evaluation
         script = resolveErrorThrows(script, "errorMessagePlaceholder = $1");
@@ -665,7 +692,7 @@ public class ValidateBpmnModel {
         // Groovy script validation will fail if there are variable read errors so only proceed if there are no such errors
         if (isScriptValid) {
             String globalVarInitScript = buildGlobalVarsInitScript();
-            script = globalVarInitScript + buildDummyPayload(input, startingPayload, nodePayload) + script;
+            script = globalVarInitScript + buildDummyPayload(node, input, startingPayload, nodePayload) + script;
 
             if (parseGroovyScript(node, inputPath, script)) {
                 validateGroovyScript(node, inputPath, script);
@@ -675,35 +702,145 @@ public class ValidateBpmnModel {
 
     private boolean validateVariableReads(ElementNode node, ElementNodeInput input, String inputPath, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
         boolean isInputValid = true;
-        Matcher readMatcher = VAR_READ_PATTERN.matcher(input.getValue());
-        while (readMatcher.find()) {
-            String variableName = readMatcher.group(1);
+        for (VariableReference reference : retrieveReadReferences(input.getValue())) {
+            String variableName = reference.path();
 
-            // Validate if the current node has access to the variable
-            boolean foundInPayload = Stream.ofNullable(nodePayload).flatMap(Collection::stream)
-                    .anyMatch(payloadVar -> payloadVar.getName().equals(variableName) || variableName.startsWith(payloadVar.getName() + "."));
+            if (reference.sourceNodeId() != null) {
+                String sourceError = validateSourceNode(node, reference);
+                if (sourceError == null) continue;
+                invalidMessages.add(new IntermediateModelValidationError(String.format(
+                        "Input '%s' in node '%s' reads variable '%s' from node '%s', but %s. Name the correct node that sets the variable.",
+                        inputPath, node.getId(), variableName, reference.sourceNodeId(), sourceError), node.getId()));
+                isInputValid = false;
+                continue;
+            }
 
-            // Fallback: check if variable exists in the starting payload
-            boolean foundInStartingPayload = Stream.ofNullable(startingPayload).flatMap(Collection::stream)
-                    .anyMatch(payloadVar -> payloadVar.getName().equals(variableName) || variableName.startsWith(payloadVar.getName() + "."));
-
-            if (!foundInPayload && !foundInStartingPayload) {
+            boolean available = isAvailable(reference, nodePayload) || isAvailable(reference, startingPayload);
+            if (!available) {
                 invalidMessages.add(new IntermediateModelValidationError(String.format(
                         "Input '%s' in node '%s' reads variable '%s' which is not available at this point in the process. " +
-                                "Ensure this variable is provided in the starting payload or written in any of the subsequent nodes scripts using setVariable().",
-                        inputPath, node.getId(), variableName), node.getId()));
+                                "Ensure this variable is provided in the starting payload or written in any of the subsequent nodes scripts using setVariable().%s",
+                        inputPath, node.getId(), variableName, lateGeneratedOutputHint(reference.root())), node.getId()));
                 isInputValid = false;
             }
         }
         return isInputValid;
     }
 
+    private static boolean isAvailable(VariableReference reference, Set<PayloadVariable> payload) {
+        String path = reference.path();
+        String root = reference.root();
+        return Stream.ofNullable(payload).flatMap(Collection::stream).anyMatch(variable -> {
+            String name = variable.getName();
+            return name.equals(path) || name.equals(root) || PayloadPath.isWithin(path, name);
+        });
+    }
+
+    /** Null if the node given as the source of a read exists upstream and writes the variable. */
+    private String validateSourceNode(ElementNode reader, VariableReference reference) {
+        var source = model.getAllNodesRecursive().filter(n -> reference.sourceNodeId().equals(n.getId())).findFirst();
+        if (source.isEmpty()) return "that node does not exist";
+        if (!ancestorsOf(model, reader.getId()).contains(source.get().getId()) && !reader.getId().equals(source.get().getId())) {
+            return "that node does not run before it";
+        }
+        Set<String> writtenRoots = new HashSet<>();
+        Set<PayloadVariable> written = new HashSet<>();
+        if (source.get().getInputs() != null) source.get().getInputs().forEach(i -> extractWrittenVariables(i, written));
+        written.forEach(v -> writtenRoots.add(PayloadPath.root(v.getName())));
+        return writtenRoots.contains(reference.root()) || writesRootInPlace(source.get(), reference.root()) ? null : "that node does not set it";
+    }
+
+    /** In-place updates (e.g. getVariable('m').put(k, v)) also count as setting the variable. */
+    private static boolean writesRootInPlace(ElementNode node, String root) {
+        if (node.getInputs() == null) return false;
+        return node.getInputs().stream().anyMatch(input -> mutatesRootInPlace(input, root));
+    }
+
+    private static boolean mutatesRootInPlace(ElementNodeInput input, String root) {
+        if (input.hasProperties()) return input.getProperties().stream().anyMatch(p -> mutatesRootInPlace(p, root));
+        return SCRIPT.toString().equals(input.getVariableSource())
+                && retrieveRootsWrittenInPlace(input.getValue()).contains(root);
+    }
+
+    static Set<String> ancestorsOf(BpmnIntermediateModel model, String nodeId) {
+        Map<String, Set<String>> incoming = new HashMap<>();
+        model.getAllNodesRecursive().forEach(node -> {
+            if (node.getConnectedTo() != null) {
+                node.getConnectedTo().forEach(c -> incoming.computeIfAbsent(c.getTargetNode(), k -> new HashSet<>()).add(node.getId()));
+            }
+            if (node.getEvents() != null) {
+                node.getEvents().stream().filter(e -> e.getConnectedTo() != null).flatMap(e -> e.getConnectedTo().stream())
+                        .forEach(c -> incoming.computeIfAbsent(c.getTargetNode(), k -> new HashSet<>()).add(node.getId()));
+            }
+        });
+        // Internal subprocess nodes have no edges to the outer flow: they start after what precedes their call node, and
+        // once the call node has completed every one of them has run.
+        Map<String, String> callNodeOf = new HashMap<>();
+        Map<String, List<String>> internalsOf = new HashMap<>();
+        model.getSubModels().forEach(subModel -> {
+            if (subModel.getSubProcessConfig() == null || subModel.getSubProcessConfig().getSubProcessId() == null) return;
+            String callNodeId = callNodeIdFor(model, subModel.getSubProcessConfig().getSubProcessId());
+            subModel.getNodes().forEach(internal -> {
+                callNodeOf.put(internal.getId(), callNodeId);
+                internalsOf.computeIfAbsent(callNodeId, k -> new ArrayList<>()).add(internal.getId());
+            });
+        });
+        Set<String> ancestors = new HashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        Consumer<String> addStarted = id -> {
+            if (ancestors.add(id)) queue.add(id);
+        };
+        Consumer<String> addCompleted = id -> {
+            addStarted.accept(id);
+            internalsRecursive(id, internalsOf).forEach(addStarted);
+        };
+        incoming.getOrDefault(nodeId, Set.of()).forEach(addCompleted);
+        if (callNodeOf.containsKey(nodeId)) addStarted.accept(callNodeOf.get(nodeId));
+        while (!queue.isEmpty()) {
+            String current = queue.poll();
+            incoming.getOrDefault(current, Set.of()).forEach(addCompleted);
+            if (callNodeOf.containsKey(current)) addStarted.accept(callNodeOf.get(current));
+        }
+        return ancestors;
+    }
+
+    private static Set<String> internalsRecursive(String callNodeId, Map<String, List<String>> internalsOf) {
+        Set<String> internals = new LinkedHashSet<>();
+        Deque<String> pending = new ArrayDeque<>(List.of(callNodeId));
+        while (!pending.isEmpty()) {
+            for (String internal : internalsOf.getOrDefault(pending.poll(), List.of())) {
+                if (internals.add(internal)) pending.add(internal);
+            }
+        }
+        return internals;
+    }
+
+    /** The main-flow call node invoking the given subprocess, or the subprocess id itself when no node references it. */
+    private static String callNodeIdFor(BpmnIntermediateModel model, String subProcessId) {
+        return model.getAllNodesRecursive()
+                .filter(ElementNode::isSubprocessCallNode)
+                .filter(node -> node.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).filter(subProcessId::equals).isPresent())
+                .map(ElementNode::getId)
+                .findFirst()
+                .orElse(subProcessId);
+    }
+
+    /** Generated node outputs only reach the next node; point the LLM at persisting them instead. */
+    private String lateGeneratedOutputHint(String root) {
+        boolean isGeneratedOutput = componentLibrary.getComponents().stream()
+                .filter(c -> c.getGeneratedOutputs() != null)
+                .flatMap(c -> c.getGeneratedOutputs().stream())
+                .anyMatch(o -> root.equals(o.getName()));
+        return isGeneratedOutput
+                ? String.format(" '%s' is a generated output, which is only available to the node directly after the one that produces it and to that node's own exitScript. To use it later, store it with setVariable() in the producing node's exitScript.", root)
+                : "";
+    }
+
     private boolean validateGlobalVariableReads(ElementNode node, ElementNodeInput input, String inputPath) {
         boolean isScriptValid = true;
-        Matcher globalVarMatcher = GLOBAL_VAR_READ_PATTERN.matcher(input.getValue());
-        while (globalVarMatcher.find()) {
-            String variableName = globalVarMatcher.group(1);
-            String arguments = globalVarMatcher.group(2);
+        for (Map.Entry<String, Integer> global : retrieveGlobalVariableCalls(input.getValue())) {
+            String variableName = global.getKey();
+            int argumentCount = global.getValue();
 
             // Check if global variable exists in the global variable library
             var globalVar = globalVariableLibrary.getVariableByName(variableName);
@@ -715,12 +852,12 @@ public class ValidateBpmnModel {
                 isScriptValid = false;
             } else {
                 // Verify that all required arguments are provided
-                var requiredArgs = globalVar.get().getArguments();
-                if (StringUtils.isNotBlank(arguments) && arguments.trim().split(COMMA_DELIMITER).length != requiredArgs.size()) {
+                var requiredArgs = globalVar.get().getArguments() == null ? List.of() : globalVar.get().getArguments();
+                if (argumentCount >= 0 && argumentCount != requiredArgs.size()) {
                     invalidMessages.add(new IntermediateModelValidationError(
                             String.format("%s in node '%s' reads global variable '%s' but the number of provided arguments (%d) does not match the required number of arguments (%d). " +
                                             "Ensure to provide all required arguments when reading this global variable.",
-                                    inputPath, node.getId(), variableName, arguments.trim().split(COMMA_DELIMITER).length, requiredArgs.size()), node.getId()));
+                                    inputPath, node.getId(), variableName, argumentCount, requiredArgs.size()), node.getId()));
                     isScriptValid = false;
                 }
             }
@@ -728,13 +865,14 @@ public class ValidateBpmnModel {
         return isScriptValid;
     }
 
-    private String buildDummyPayload(ElementNodeInput input, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private String buildDummyPayload(ElementNode node, ElementNodeInput input, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
         StringBuilder fullScript = new StringBuilder("def payload = [:];\n");
         // Accumulate variables from the starting payload with current payload
         // Sort by depth to ensure parent objects are created before child properties
         List<PayloadVariable> sortedPayloadVariables = Stream.concat(
                         Stream.ofNullable(startingPayload).flatMap(Collection::stream),
                         Stream.ofNullable(nodePayload).flatMap(Collection::stream))
+                .map(ValidateBpmnModel::withoutSubscripts)
                 .sorted(Comparator.comparingInt(var -> var.getName().split("\\.").length))
                 .toList();
 
@@ -770,16 +908,30 @@ public class ValidateBpmnModel {
             }
         }
 
-        // Output script can use "response" output variable so ensure it's initialized
-        if (input.getName().equals("outputScript") && !initializedVars.contains("response")) {
-            fullScript.append("def response = [:];\n");
-            fullScript.append("response.statusLine = [:]\nresponse.statusLine.statusCode = 200\n");
-            fullScript.append("response.request = [:]\nresponse.request.uri = 'http://example.com/main/api'\n");
-            fullScript.append("response.entity = [:]\n");
+        // Output script reads the response through the node's output variable so ensure it's initialized
+        String outputVariable = node.findInput(OUTPUT_VAR_ATTR).map(ElementNodeInput::getValue)
+                .filter(v -> v.matches("[A-Za-z_][A-Za-z0-9_]*")).orElse(RESPONSE_VAR);
+        if (input.getName().equals("outputScript") && !initializedVars.contains(outputVariable)) {
+            fullScript.append(buildOutputVariableDummy(node, outputVariable));
         }
         fullScript.append(buildAdditionalDummyPayload(input, startingPayload, nodePayload, initializedVars));
 
         return fullScript.append("\n").toString();
+    }
+
+    // A path through list elements (e.g. items[-1].status) can only be pre-populated as far as the list itself
+    private static PayloadVariable withoutSubscripts(PayloadVariable variable) {
+        String name = variable.getName();
+        int bracket = name.indexOf('[');
+        if (bracket < 0) return variable;
+        return new PayloadVariable(name.substring(0, bracket), "array");
+    }
+
+    protected String buildOutputVariableDummy(ElementNode node, String outputVariable) {
+        return "def " + outputVariable + " = [:];\n"
+                + outputVariable + ".statusLine = [:]\n" + outputVariable + ".statusLine.statusCode = 200\n"
+                + outputVariable + ".request = [:]\n" + outputVariable + ".request.uri = 'http://example.com/main/api'\n"
+                + outputVariable + ".entity = [:]\n";
     }
 
     // No-op method to allow extending classes to add additional dummy payloads

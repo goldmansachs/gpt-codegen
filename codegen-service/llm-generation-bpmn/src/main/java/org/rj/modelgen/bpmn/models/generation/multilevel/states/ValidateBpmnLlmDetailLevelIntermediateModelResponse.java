@@ -8,6 +8,7 @@ import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.bpmn.models.generation.base.signals.BpmnGenerationSignals;
 import org.rj.modelgen.bpmn.models.generation.multilevel.BpmnMultiLevelGenerationModel;
 import org.rj.modelgen.bpmn.models.generation.multilevel.data.ImpactAnalysisResult;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.RenderBaseline;
 import org.rj.modelgen.bpmn.models.generation.validation.PayloadVariable;
 import org.rj.modelgen.bpmn.models.generation.validation.ValidateBpmnModel;
 import org.rj.modelgen.llm.exception.LlmGenerationModelException;
@@ -72,7 +73,9 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         final Collection<PayloadVariable> processVarsRaw = getPayload().get(MultiLevelModelStandardPayloadData.ProcessVariables);
         final Set<PayloadVariable> startingPayload = processVarsRaw != null ? new HashSet<>(processVarsRaw) : new HashSet<>();
         final boolean isSubprocessDL = getModel().isSubModel();
-        final List<IntermediateModelValidationError> validations = bpmnModelValidator.validate(model, startingPayload, isSubprocessDL);
+        final RenderBaseline baseline = RenderBaseline.of(
+                getPayload().get(MultiLevelModelStandardPayloadData.ReverseRenderSnapshot), getPayload().get(SerializedReverseRender));
+        final List<IntermediateModelValidationError> validations = bpmnModelValidator.validate(model, startingPayload, isSubprocessDL, baseline);
 
         final Map<String, String> validationMessages = new LinkedHashMap<>();
         validations.stream().collect(Collectors.groupingBy(IntermediateModelValidationError::getLocation))
@@ -137,8 +140,14 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         }
 
         return outboundSignal(getSuccessSignalId())
-                .withPayloadData(InitialValidations, new ArrayList<>(validationsByNode.values()))
+                .withPayloadData(InitialValidations, validationsByNode.entrySet().stream()
+                        .map(e -> initialValidationKey(e.getKey(), e.getValue()))
+                        .collect(Collectors.toList()))
                 .mono();
+    }
+
+    private static String initialValidationKey(String nodeId, String message) {
+        return nodeId + "|" + message;
     }
 
     private Mono<ModelInterfaceSignal> handleGeneratedValidations(Map<String, String> validationsByNode) {
@@ -152,18 +161,32 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
                 .orElse(List.of());
 
         final Map<String, String> newValidationsByNode;
+        final Map<String, String> preExisting;
+        final BpmnIntermediateModel detailLevelModel = parseDetailLevelModel();
 
         if (initialBpmnValidations.isEmpty()) {
             newValidationsByNode = validationsByNode;
+            preExisting = Map.of();
         } else {
             final Set<String> initialSet = new HashSet<>(initialBpmnValidations);
-            newValidationsByNode = validationsByNode.entrySet().stream()
-                    .filter(e -> !initialSet.contains(e.getValue()))
-                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, LinkedHashMap::new));
+            // An existing message only counts as pre-existing if its node is unchanged; issues on a node the LLM touched are its own to fix.
+            final RenderBaseline baseline = RenderBaseline.of(
+                    getPayload().get(MultiLevelModelStandardPayloadData.ReverseRenderSnapshot), getPayload().get(SerializedReverseRender));
+            newValidationsByNode = new LinkedHashMap<>();
+            preExisting = new LinkedHashMap<>();
+            validationsByNode.forEach((nodeId, message) -> {
+                boolean previouslySeen = initialSet.contains(initialValidationKey(nodeId, message));
+                if (isPreExistingIssue(previouslySeen, detailLevelModel, nodeId, baseline)) {
+                    preExisting.put(nodeId, message);
+                } else {
+                    newValidationsByNode.put(nodeId, message);
+                }
+            });
         }
 
         if (newValidationsByNode.isEmpty()) {
-            LOG.info("All {} BPMN validation issue(s) already existed in the initial model", initialBpmnValidations.size());
+            LOG.info("All BPMN validation issue(s) are in parts of the existing model that were not changed");
+            reportPreExistingIssues(preExisting);
             return outboundSignal(getSuccessSignalId()).mono();
         }
 
@@ -175,6 +198,25 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         return outboundSignal(BpmnGenerationSignals.IntermediateModelIsInvalid)
                 .withPayloadData(DETAIL_MODEL_VALIDATION_ISSUES.getValue(), detailLevelValidations)
                 .mono();
+    }
+
+    private void reportPreExistingIssues(Map<String, String> preExisting) {
+        if (preExisting.isEmpty()) return;
+        LOG.info("{} existing node(s) have validation issues that were not introduced by this change: {}", preExisting.size(), preExisting.keySet());
+    }
+
+    private BpmnIntermediateModel parseDetailLevelModel() {
+        final String detailModel = getPayload().get(MultiLevelModelStandardPayloadData.DetailLevelModel);
+        return new IntermediateModelParser<>(BpmnIntermediateModel.class).parse(detailModel).orElseDefault(null);
+    }
+
+    // An issue keyed by something other than a node (full_process, subprocessCallNode:SPn) can't have been touched node-wise, so having been seen before is enough.
+    static boolean isPreExistingIssue(boolean previouslySeen, BpmnIntermediateModel model, String issueKey, RenderBaseline baseline) {
+        return previouslySeen && findNode(model, issueKey).map(baseline::isUnchanged).orElse(true);
+    }
+
+    private static Optional<ElementNode> findNode(BpmnIntermediateModel model, String nodeId) {
+        return model == null ? Optional.empty() : model.getAllNodesRecursive().filter(n -> nodeId.equals(n.getId())).findFirst();
     }
 
     private void setupErrorNodeMasking(Set<String> errorNodeIds) {

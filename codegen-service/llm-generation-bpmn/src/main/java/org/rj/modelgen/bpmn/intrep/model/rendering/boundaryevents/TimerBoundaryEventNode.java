@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.TIMER_BOUNDARY_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 
 public class TimerBoundaryEventNode extends AbstractBoundaryEventNode {
@@ -33,13 +34,22 @@ public class TimerBoundaryEventNode extends AbstractBoundaryEventNode {
             if (durationInput.isPresent()) {
                 var duration = modelInstance.newInstance(TimeDuration.class);
                 duration.setTextContent(durationInput.get().getValue());
+                markAsFormalExpression(duration.getDomElement());
                 timerEventDefinition.setTimeDuration(duration);
             }
             var dateInput = findInput(TIMER_DATE);
             if (dateInput.isPresent()) {
                 var timeDate = modelInstance.newInstance(TimeDate.class);
                 timeDate.setTextContent(dateInput.get().getValue());
+                markAsFormalExpression(timeDate.getDomElement());
                 timerEventDefinition.setTimeDate(timeDate);
+            }
+            var cycleInput = findInput(TIMER_CYCLE);
+            if (cycleInput.isPresent()) {
+                var timeCycle = modelInstance.newInstance(TimeCycle.class);
+                timeCycle.setTextContent(cycleInput.get().getValue());
+                markAsFormalExpression(timeCycle.getDomElement());
+                timerEventDefinition.setTimeCycle(timeCycle);
             }
         }
 
@@ -56,18 +66,21 @@ public class TimerBoundaryEventNode extends AbstractBoundaryEventNode {
         if (durationInput.isPresent()) {
             var duration = modelInstance.newInstance(TimeDuration.class);
             duration.setTextContent(durationInput.get().getValue());
+            markAsFormalExpression(duration.getDomElement());
             timerEventDefinition.setTimeDuration(duration);
         }
         var dateInput = event.findInput(TIMER_DATE);
         if (dateInput.isPresent()) {
             var timeDate = modelInstance.newInstance(TimeDate.class);
             timeDate.setTextContent(dateInput.get().getValue());
+            markAsFormalExpression(timeDate.getDomElement());
             timerEventDefinition.setTimeDate(timeDate);
         }
         var cycleInput = event.findInput(TIMER_CYCLE);
         if (cycleInput.isPresent()) {
             var timeCycle = modelInstance.newInstance(TimeCycle.class);
             timeCycle.setTextContent(cycleInput.get().getValue());
+            markAsFormalExpression(timeCycle.getDomElement());
             timerEventDefinition.setTimeCycle(timeCycle);
         }
 
@@ -78,13 +91,13 @@ public class TimerBoundaryEventNode extends AbstractBoundaryEventNode {
         for (EventDefinition ed : boundaryEvent.getEventDefinitions()) {
             if (ed instanceof TimerEventDefinition timerDef) {
                 if (timerDef.getTimeDuration() != null) {
-                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_DURATION, timerDef.getTimeDuration().getTextContent(), true));
+                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_DURATION, timerDef.getTimeDuration().getRawTextContent(), true));
                 }
                 if (timerDef.getTimeDate() != null) {
-                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_DATE, timerDef.getTimeDate().getTextContent(), true));
+                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_DATE, timerDef.getTimeDate().getRawTextContent(), true));
                 }
                 if (timerDef.getTimeCycle() != null) {
-                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_CYCLE, timerDef.getTimeCycle().getTextContent(), true));
+                    inputs.add(ElementNodeInput.createInputFromAttribute(TIMER_CYCLE, timerDef.getTimeCycle().getRawTextContent(), true));
                 }
             }
         }

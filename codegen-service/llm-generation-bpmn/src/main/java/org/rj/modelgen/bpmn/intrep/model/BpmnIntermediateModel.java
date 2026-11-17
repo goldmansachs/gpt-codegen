@@ -4,11 +4,14 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.json.JSONObject;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.BpmnReverseRenderSnapshot;
 import org.rj.modelgen.llm.intrep.graph.IntermediateGraphModel;
+import org.rj.modelgen.llm.models.generation.multilevel.states.ReverseRenderSnapshotProvider;
 import org.rj.modelgen.llm.util.Result;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -17,13 +20,16 @@ import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigCons
 import static org.rj.modelgen.llm.util.Util.deserializeOrThrow;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class BpmnIntermediateModel extends IntermediateGraphModel<String, String, ElementConnection, ElementNode> {
+public class BpmnIntermediateModel extends IntermediateGraphModel<String, String, ElementConnection, ElementNode> implements ReverseRenderSnapshotProvider<BpmnReverseRenderSnapshot> {
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<BpmnIntermediateModel> subModels = new ArrayList<>();
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private SubProcessConfig subProcessConfig;
+
+    @JsonIgnore
+    private transient BpmnReverseRenderSnapshot reverseRenderSnapshot;
 
     public BpmnIntermediateModel() {
         super();
@@ -43,6 +49,17 @@ public class BpmnIntermediateModel extends IntermediateGraphModel<String, String
 
     public void setSubProcessConfig(SubProcessConfig subProcessConfig) {
         this.subProcessConfig = subProcessConfig;
+    }
+
+    @JsonIgnore
+    @Override
+    public BpmnReverseRenderSnapshot getReverseRenderSnapshot() {
+        return reverseRenderSnapshot;
+    }
+
+    @JsonIgnore
+    public void setReverseRenderSnapshot(BpmnReverseRenderSnapshot reverseRenderSnapshot) {
+        this.reverseRenderSnapshot = reverseRenderSnapshot;
     }
 
     @JsonIgnore
@@ -68,7 +85,8 @@ public class BpmnIntermediateModel extends IntermediateGraphModel<String, String
     public Stream<ElementNode> getAllNodesRecursive() {
         return Stream.concat(
                 getNodes().stream(),
-                subModels.stream().flatMap(sm -> sm.getNodes().stream())
+                Optional.ofNullable(subModels).orElse(List.of()).stream()
+                        .flatMap(BpmnIntermediateModel::getAllNodesRecursive)
         );
     }
 

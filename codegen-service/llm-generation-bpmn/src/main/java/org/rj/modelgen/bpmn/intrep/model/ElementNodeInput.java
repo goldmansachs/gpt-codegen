@@ -21,6 +21,10 @@ public class ElementNodeInput {
     private String variableSource;
     private List<ElementNodeInput> properties;
     private Boolean isProvided;
+    @JsonIgnore
+    private transient String rawValue;
+    @JsonIgnore
+    private transient boolean rawPassthrough;
 
     public ElementNodeInput() {
     }
@@ -64,6 +68,28 @@ public class ElementNodeInput {
 
     public void setIsProvided(Boolean isProvided) {
         this.isProvided = isProvided;
+    }
+
+    /** The value as read from the BPMN source, before conversion to canonical syntax; null if never converted. */
+    @JsonIgnore
+    public String getRawValue() {
+        return rawValue;
+    }
+
+    @JsonIgnore
+    public void setRawValue(String rawValue) {
+        this.rawValue = rawValue;
+    }
+
+    /** The source value could not be parsed and was kept unconverted. */
+    @JsonIgnore
+    public boolean isRawPassthrough() {
+        return rawPassthrough;
+    }
+
+    @JsonIgnore
+    public void setRawPassthrough(boolean rawPassthrough) {
+        this.rawPassthrough = rawPassthrough;
     }
 
     @JsonIgnore

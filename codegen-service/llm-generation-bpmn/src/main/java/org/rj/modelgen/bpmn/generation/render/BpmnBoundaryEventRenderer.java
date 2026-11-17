@@ -56,6 +56,12 @@ public class BpmnBoundaryEventRenderer {
                 var beBuilder = activityBuilder.boundaryEvent(event.getId());
 
                 BoundaryEvent boundaryEventElement = beBuilder.getElement();
+                // boundaryEvent(id) defaults name to id, and setName(null) coerces to "" instead of removing the attribute - remove it from the DOM directly when the source had no name.
+                if (event.getName() != null && !event.getName().isBlank()) {
+                    boundaryEventElement.setName(event.getName());
+                } else {
+                    boundaryEventElement.getDomElement().removeAttribute("name");
+                }
                 if (!event.isCancelActivity()) {
                     boundaryEventElement.setCancelActivity(false);
                 }

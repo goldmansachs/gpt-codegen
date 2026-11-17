@@ -1,6 +1,7 @@
 package org.rj.modelgen.bpmn.generation.render;
 
 import org.camunda.bpm.model.bpmn.BpmnModelInstance;
+import org.camunda.bpm.model.bpmn.instance.BoundaryEvent;
 import org.camunda.bpm.model.bpmn.instance.FlowNode;
 import org.camunda.bpm.model.bpmn.instance.Lane;
 import org.camunda.bpm.model.bpmn.instance.Participant;
@@ -34,10 +35,12 @@ public class BpmnOriginalCanvas {
     private final String originalDiagramId;
     private final Map<String, String> elementToShapeId;
     private final Map<String, String> edgeKeyToEdgeId;
+    private final Map<String, String> boundaryEventHosts;
 
     private BpmnOriginalCanvas(Map<String, Rectangle> nodeBounds, Map<String, List<Pointer>> waypointsBySrcTgt, Set<String> containerIds,
                                List<ParticipantShape> participantShapes, List<LaneShape> laneShapes, String originalPlaneId,
-                               String originalDiagramId, Map<String, String> elementToShapeId, Map<String, String> edgeKeyToEdgeId) {
+                               String originalDiagramId, Map<String, String> elementToShapeId, Map<String, String> edgeKeyToEdgeId,
+                               Map<String, String> boundaryEventHosts) {
         this.nodeBounds = nodeBounds;
         this.waypointsBySrcTgt = waypointsBySrcTgt;
         this.containerIds = containerIds;
@@ -47,11 +50,12 @@ public class BpmnOriginalCanvas {
         this.originalDiagramId = originalDiagramId;
         this.elementToShapeId = elementToShapeId;
         this.edgeKeyToEdgeId = edgeKeyToEdgeId;
+        this.boundaryEventHosts = boundaryEventHosts;
     }
 
     public static BpmnOriginalCanvas capture(BpmnModelInstance canvas) {
         if (canvas == null) {
-            return new BpmnOriginalCanvas(Map.of(), Map.of(), Set.of(), List.of(), List.of(), null, null, Map.of(), Map.of());
+            return new BpmnOriginalCanvas(Map.of(), Map.of(), Set.of(), List.of(), List.of(), null, null, Map.of(), Map.of(), Map.of());
         }
 
         final Map<String, Rectangle> nodeBounds = new LinkedHashMap<>();
@@ -130,6 +134,13 @@ public class BpmnOriginalCanvas {
             }
         }
 
+        final Map<String, String> boundaryEventHosts = new LinkedHashMap<>();
+        for (BoundaryEvent event : canvas.getModelElementsByType(BoundaryEvent.class)) {
+            if (event.getAttachedTo() != null) {
+                boundaryEventHosts.put(event.getId(), event.getAttachedTo().getId());
+            }
+        }
+
         final Map<String, List<Pointer>> waypointsBySrcTgt = new LinkedHashMap<>();
 
         for (BpmnEdge edge : canvas.getModelElementsByType(BpmnEdge.class)) {
@@ -152,7 +163,7 @@ public class BpmnOriginalCanvas {
 
         return new BpmnOriginalCanvas(Collections.unmodifiableMap(nodeBounds), Collections.unmodifiableMap(waypointsBySrcTgt), Collections.unmodifiableSet(containerIds),
                 Collections.unmodifiableList(participantShapes), Collections.unmodifiableList(laneShapes), originalPlaneId, originalDiagramId,
-                Collections.unmodifiableMap(elementToShapeId), Collections.unmodifiableMap(edgeKeyToEdgeId));
+                Collections.unmodifiableMap(elementToShapeId), Collections.unmodifiableMap(edgeKeyToEdgeId), Collections.unmodifiableMap(boundaryEventHosts));
     }
 
     public boolean hasNode(String id) {
@@ -161,6 +172,10 @@ public class BpmnOriginalCanvas {
 
     public Rectangle boundsOf(String id) {
         return id == null ? null : nodeBounds.get(id);
+    }
+
+    public String hostOf(String boundaryEventId) {
+        return boundaryEventId == null ? null : boundaryEventHosts.get(boundaryEventId);
     }
 
     public List<Pointer> waypointsFor(String srcId, String tgtId) {

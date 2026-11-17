@@ -197,7 +197,7 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 (customization, data) -> initializeBpmnData(customization, data, componentLibrary, globalVariableLibrary, options),
                 (customization, data) -> preProcessingInsertSyntheticComponents(customization, data, options),
                 (customization, data) -> processHighLevelModelDataForDetailLevelGeneration(customization, data, globalVariableLibrary),
-                BpmnMultiLevelGenerationModel::mergeScopedDetailLevelModel,
+                (customization, data) -> mergeScopedDetailLevelModel(customization, data, componentLibrary),
                 (customization, data) -> validateDetailLevelModel(customization, data, globalVariableLibrary, bpmnModelValidator, options),
                 BpmnMultiLevelGenerationModel::postProcessingResolveSyntheticComponents,
                 (customization, data) -> postProcessingPrepareForRendering(customization, data, globalVariableLibrary),
@@ -342,8 +342,8 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.DetailLevelBpmnIRModelValidation.toString(), StandardErrorSignals.FAILED_MAX_INVOCATIONS, BpmnAdditionalModelStates.ResolveSyntheticComponents.toString()));
     }
 
-    private static ModelInterfaceStateMachineCustomization mergeScopedDetailLevelModel(ModelInterfaceStateMachineCustomization customization, ModelCustomizationData modelData) {
-        final var mergeScopedModel = new MergeScopedBpmnDetailLevelModel()
+    private static ModelInterfaceStateMachineCustomization mergeScopedDetailLevelModel(ModelInterfaceStateMachineCustomization customization, ModelCustomizationData modelData, BpmnComponentLibrary componentLibrary) {
+        final var mergeScopedModel = new MergeScopedBpmnDetailLevelModel(componentLibrary)
                 .withOverriddenId(BpmnAdditionalModelStates.MergeScopedDetailLevelModel);
 
         return customization

@@ -3,6 +3,7 @@ package org.rj.modelgen.bpmn.generation.render;
 import org.camunda.bpm.model.bpmn.BpmnModelInstance;
 import org.camunda.bpm.model.bpmn.instance.Activity;
 import org.camunda.bpm.model.bpmn.instance.CompletionCondition;
+import org.camunda.bpm.model.bpmn.instance.LoopCardinality;
 import org.camunda.bpm.model.bpmn.instance.MultiInstanceLoopCharacteristics;
 import org.camunda.bpm.model.xml.instance.ModelElementInstance;
 import org.rj.modelgen.bpmn.generation.BpmnConstants;
@@ -35,8 +36,20 @@ public class BpmnMultiInstanceRenderer {
         if (config == null || !config.isConfigured()) return;
 
         MultiInstanceLoopCharacteristics multiInstanceLoop = modelInstance.newInstance(MultiInstanceLoopCharacteristics.class);
-        multiInstanceLoop.setAttributeValueNs(ACTIVITI_NS, BpmnConstants.MultiInstanceConstants.MULTI_INSTANCE_COLLECTION, config.getList());
-        multiInstanceLoop.setAttributeValueNs(ACTIVITI_NS, BpmnConstants.MultiInstanceConstants.MULTI_INSTANCE_ELEMENT_VARIABLE, config.getItemInList());
+        if (config.getList() != null && !config.getList().isBlank()) {
+            multiInstanceLoop.setAttributeValueNs(ACTIVITI_NS, BpmnConstants.MultiInstanceConstants.MULTI_INSTANCE_COLLECTION, config.getList());
+        }
+        if (config.getItemInList() != null && !config.getItemInList().isBlank()) {
+            multiInstanceLoop.setAttributeValueNs(ACTIVITI_NS, BpmnConstants.MultiInstanceConstants.MULTI_INSTANCE_ELEMENT_VARIABLE, config.getItemInList());
+        }
+        if (Boolean.TRUE.equals(config.getSequential())) {
+            multiInstanceLoop.setSequential(true);
+        }
+        if (config.getLoopCardinality() != null && !config.getLoopCardinality().isBlank()) {
+            LoopCardinality cardinality = modelInstance.newInstance(LoopCardinality.class);
+            cardinality.setTextContent(config.getLoopCardinality());
+            multiInstanceLoop.setLoopCardinality(cardinality);
+        }
 
         if (config.getItemLabel() != null && !config.getItemLabel().isBlank() && customNamespaceUri != null) {
             multiInstanceLoop.setAttributeValueNs(customNamespaceUri, BpmnConstants.MultiInstanceConstants.MULTI_INSTANCE_DISPLAY_LABEL, config.getItemLabel());

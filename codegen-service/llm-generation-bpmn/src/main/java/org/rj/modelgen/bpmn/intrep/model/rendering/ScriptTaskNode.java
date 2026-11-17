@@ -57,7 +57,7 @@ public class ScriptTaskNode extends ElementNode {
             List<ElementNodeInput> result = new ArrayList<>();
             Script script = scriptTask.getScript();
             if (script != null) {
-                result.add(ElementNodeInput.createScript(SCRIPT, script.getTextContent()));
+                result.add(ElementNodeInput.createScript(SCRIPT, script.getRawTextContent()));
             }
             return result;
         }

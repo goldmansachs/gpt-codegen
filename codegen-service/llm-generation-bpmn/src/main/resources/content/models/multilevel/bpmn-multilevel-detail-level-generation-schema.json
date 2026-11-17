@@ -151,8 +151,8 @@
           "description": "A unique identifier for this boundary event"
         },
         "name": {
-          "type": "string",
-          "description": "A descriptive name for this boundary event"
+          "type": ["string", "null"],
+          "description": "A descriptive name for this boundary event. Keep the existing name (or its absence) for existing boundary events."
         },
         "eventType": {
           "type": "string",
@@ -177,11 +177,15 @@
           "description": "The target nodes for the flow triggered by this boundary event"
         }
       },
-      "required": ["id", "name", "eventType", "cancelActivity", "connectedTo"]
+      "required": ["id", "eventType", "cancelActivity", "connectedTo"]
     },
     "iterationConfig": {
       "type": "object",
       "additionalProperties": false,
+      "anyOf": [
+        { "required": ["list", "itemInList"] },
+        { "required": ["loopCardinality"] }
+      ],
       "properties": {
         "list": {
           "type": "string",
@@ -198,9 +202,16 @@
         "completionCondition": {
           "type": ["string", "null"],
           "description": "Optional expression evaluated after each instance completes; if true the remaining instances are cancelled. Omit if all instances must complete."
+        },
+        "loopCardinality": {
+          "type": ["string", "null"],
+          "description": "Optional number of instances to create, as a number or an expression. Use instead of list and itemInList when there is no collection to iterate over."
+        },
+        "sequential": {
+          "type": ["boolean", "null"],
+          "description": "Optional. true runs the instances one after another; omit to run them in parallel."
         }
-      },
-      "required": ["list", "itemInList", "itemLabel"]
+      }
     }
   }
 }

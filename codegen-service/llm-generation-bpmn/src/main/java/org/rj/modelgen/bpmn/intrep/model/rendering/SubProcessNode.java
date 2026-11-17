@@ -12,6 +12,8 @@ import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
+
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.*;
 
 public class SubProcessNode extends ElementNode {
@@ -72,7 +74,7 @@ public class SubProcessNode extends ElementNode {
         if (inputs != null && elementDefinition != null) {
             var attributes = BpmnConstants.SubProcessConfigConstants.ATTRIBUTES;
             inputs.forEach(input -> {
-                if (attributes.contains(input.getName())) {
+                if (attributes.contains(input.getName()) && !isImpliedBySubProcessElement(subProcessElement, input)) {
                     String attrName = org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.getAttrName(input, elementDefinition);
                     subProcessElement.setAttributeValueNs(namespace, attrName, input.getValue());
                 }
@@ -81,5 +83,11 @@ public class SubProcessNode extends ElementNode {
 
         // Store node metadata for lossless reverse rendering
         configureTaskMetadata(subProcessElement, namespace);
+    }
+
+    // Reverse rendering falls back to the element id and name, so these only need storing when they differ
+    private static boolean isImpliedBySubProcessElement(SubProcess subProcessElement, ElementNodeInput input) {
+        return (SUBPROCESS_ID.equals(input.getName()) && Objects.equals(input.getValue(), subProcessElement.getId()))
+                || (SUBPROCESS_NAME.equals(input.getName()) && Objects.equals(input.getValue(), subProcessElement.getName()));
     }
 }

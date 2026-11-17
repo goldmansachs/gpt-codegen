@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.CONDITIONAL_INTERMEDIATE_CATCH_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.markAsFormalExpression;
 
 public class ConditionalIntermediateCatchEventNode extends ElementNode {
 
@@ -37,6 +38,7 @@ public class ConditionalIntermediateCatchEventNode extends ElementNode {
             findInput(CONDITION_EXPRESSION).ifPresent(input -> {
                 var condition = modelInstance.newInstance(Condition.class);
                 condition.setTextContent(input.getValue());
+                markAsFormalExpression(condition.getDomElement());
                 conditionalEventDefinition.setCondition(condition);
             });
         }
@@ -52,7 +54,7 @@ public class ConditionalIntermediateCatchEventNode extends ElementNode {
         if (flowNode instanceof IntermediateCatchEvent catchEvent) {
             for (EventDefinition ed : catchEvent.getEventDefinitions()) {
                 if (ed instanceof ConditionalEventDefinition condDef && condDef.getCondition() != null) {
-                    addInputInReverseRender(inputs, CONDITION_EXPRESSION, condDef.getCondition().getTextContent());
+                    addInputInReverseRender(inputs, CONDITION_EXPRESSION, condDef.getCondition().getRawTextContent());
                 }
             }
         }

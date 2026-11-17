@@ -11,6 +11,7 @@ import org.rj.modelgen.llm.statemodel.data.common.StandardModelData;
 import org.rj.modelgen.llm.statemodel.signals.common.CommonStateInterface;
 import org.rj.modelgen.llm.statemodel.signals.common.StandardErrorSignals;
 import org.rj.modelgen.llm.statemodel.signals.common.StandardSignals;
+import org.rj.modelgen.llm.util.ErrorMessages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -214,7 +215,7 @@ public abstract class ModelInterfaceState implements CommonStateInterface {
     }
 
     private Mono<ModelInterfaceSignal> handleInvokeException(ModelInterfaceSignal inputSignal, Throwable error) {
-        final String message = Optional.ofNullable(error.getMessage()).orElse(error.getClass().getSimpleName());
+        final String message = ErrorMessages.describe(error);
         LOG.error("Unhandled exception during state '{}' execution: {}", id, message, error);
 
         setLastError(message);

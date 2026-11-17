@@ -233,7 +233,8 @@ public class BpmnCombineSubproblems extends CombineSubproblems {
         for (ElementNode node : callNodes) {
             if (claimed.contains(node.getId()) || seen.contains(node.getId())) continue;
             final String inputVal = node.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).orElse(null);
-            if (spId.equals(inputVal) || spId.equals(node.getId())) {
+            final String nameVal = node.findInput(SUBPROCESS_NAME).map(ElementNodeInput::getValue).orElse(null);
+            if (spId.equals(inputVal) || spId.equals(node.getId()) || spId.equalsIgnoreCase(nameVal)) {
                 result.add(node);
                 seen.add(node.getId());
             }
