@@ -52,9 +52,12 @@ public class InsertSyntheticBpmnComponents extends InsertSyntheticComponents<Bpm
         if (fullIr != null) {
             final String requestKey = "%s-%d".formatted(SubproblemDecompositionPayloadData.SubproblemRequestContent, 0);
             getPayload().put(requestKey, fullIr);
+
+            getPayload().put(SubproblemDecompositionPayloadData.CurrentSubproblem, 0);
+            getPayload().put(SubproblemDecompositionPayloadData.SubproblemCount, 1);
         }
 
-        LOG.info("Copilot mode: sending the full IR to the detail-level stage as a single subproblem");
+        LOG.info("Copilot mode: sending the full IR to the detail-level stage as a single subproblem"); // TODO: BUG; no IR Present
     }
 
     @Override
