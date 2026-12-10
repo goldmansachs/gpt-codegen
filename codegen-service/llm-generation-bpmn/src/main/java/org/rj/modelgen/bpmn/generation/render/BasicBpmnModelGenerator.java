@@ -20,6 +20,7 @@ import org.rj.modelgen.bpmn.intrep.model.rendering.gateways.*;
 import org.rj.modelgen.bpmn.intrep.model.snapshot.BpmnReverseRenderSnapshot;
 import org.rj.modelgen.bpmn.intrep.model.snapshot.RenderedModelCleanup;
 import org.rj.modelgen.bpmn.intrep.model.snapshot.UnmodelledXmlMerger;
+import org.rj.modelgen.bpmn.intrep.model.snapshot.UnsupportedElementRestorer;
 import org.rj.modelgen.llm.util.Result;
 import org.rj.modelgen.llm.util.Util;
 import org.slf4j.Logger;
@@ -130,6 +131,7 @@ public class BasicBpmnModelGenerator {
         RenderedModelCleanup.apply(modelInstance, intermediateModel, snapshot);
         if (snapshot != null) {
             new UnmodelledXmlMerger(snapshot, componentLibrary, extraIdentityAttributes(), getNamespaceUri()).merge(modelInstance, intermediateModel);
+            UnsupportedElementRestorer.restore(modelInstance, intermediateModel, snapshot);
         }
 
         return Result.Ok(modelInstance);
@@ -170,7 +172,7 @@ public class BasicBpmnModelGenerator {
                 }
 
                 final var elementDefinition = componentLibrary.getComponentByName(targetElement.getElementType());
-                if (elementDefinition.isEmpty()) continue;
+                if (elementDefinition.isEmpty() && !isUnsupported(targetElement)) continue;
 
                 final String preservedId = target.getSequenceFlowId();
                 final var connectionId = (preservedId != null && !preservedId.isBlank()) ? preservedId : nextUniqueSequenceId(sequencePrefix, sequenceId, usedSequenceIds);
@@ -178,13 +180,18 @@ public class BasicBpmnModelGenerator {
 
                 final ModelElementInstance existingTarget = modelInstance.getModelElementById(target.getTargetNode());
                 if (existingTarget == null) {
-                    renderNewNode(outboundConnection, targetElement, elementDefinition.get());
+                    renderNewNode(outboundConnection, targetElement, elementDefinition.orElse(null));
                     queue.add(targetElement.getId());
                 } else {
                     outboundConnection.connectTo(target.getTargetNode());
                 }
             }
         }
+    }
+
+    // Placeholders for unsupported source elements have no component definition but still take part in the flow.
+    static boolean isUnsupported(ElementNode node) {
+        return BpmnConstants.NodeTypes.UNSUPPORTED_ELEMENT.equals(node.getElementType());
     }
 
     // sequenceFlowId doesn't survive the JSON round trips between pipeline stages, so it's restored from the snapshot right before traverseAndConnect reads it.

@@ -87,10 +87,10 @@ public class BpmnBoundaryEventRenderer {
 
                     if (existingTarget == null) {
                         var elementDef = componentLibrary.getComponentByName(targetNode.getElementType());
-                        if (elementDef.isEmpty()) continue;
+                        if (elementDef.isEmpty() && !BasicBpmnModelGenerator.isUnsupported(targetNode)) continue;
 
                         var outbound = generator.addOutboundConnection(beBuilder, node, connection, connId);
-                        generator.renderNewNode(outbound, targetNode, elementDef.get());
+                        generator.renderNewNode(outbound, targetNode, elementDef.orElse(null));
                         seedNodes.add(targetNode.getId());
                     } else {
                         beBuilder.sequenceFlowId(connId).connectTo(targetId);

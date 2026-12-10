@@ -135,6 +135,13 @@ public class ValidateBpmnModel {
             if (StringUtils.isBlank(node.getElementType())) {
                 invalidMessages.add(new IntermediateModelValidationError(String.format("Node type cannot be null or blank for node '%s' ", node.getId()), node.getId()));
             }
+            if (UNSUPPORTED_ELEMENT.equals(node.getElementType())) {
+                // Read-only placeholder from reverse render: it has no component, and can only be kept, never introduced
+                if (baseline.originOf(node.getId(), node.getElementType()) != NodeOrigin.EXISTING) {
+                    invalidMessages.add(new IntermediateModelValidationError(String.format("Node '%s' uses the read-only type '%s', which cannot be created or have its type changed. Keep it as it was or remove it.", node.getId(), UNSUPPORTED_ELEMENT), node.getId()));
+                }
+                return;
+            }
             var component = componentLibrary.getComponentByName(node.getElementType());
             if (component.isEmpty()) {
                 invalidMessages.add(new IntermediateModelValidationError(String.format("Component '%s' is not found in library for node %s. Select a valid component.", node.getElementType(), node.getId()), node.getId()));

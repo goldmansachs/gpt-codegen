@@ -45,6 +45,9 @@ public class BpmnConstants {
 
         public static final String PROCESS_CONFIG = "processConfig";
 
+        /** Stand-in for a source element the component library has no definition for; read-only. */
+        public static final String UNSUPPORTED_ELEMENT = "unsupportedElement";
+
         public static final String BOUNDARY_EVENT = "boundaryEvent";
         public static final String TIMER_BOUNDARY_EVENT = "timerBoundaryEvent";
         public static final String MESSAGE_BOUNDARY_EVENT = "messageBoundaryEvent";

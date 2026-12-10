@@ -75,6 +75,9 @@ public class ElementNodeTypeRegistry {
         register(PROCESS_CONFIG, ProcessConfigNode.class, fn -> false);  // never matched from FlowNode
         register(SUBPROCESS_CALL_NODE, SubProcessNode.class, fn -> false);  // call nodes not matched from FlowNode
         register(SUBPROCESS, SubProcessNode.class, bpmnType("subProcess"));
+
+        // Placeholder for source elements with no component definition; assigned by ElementNode.fromFlowNode, never matched on type
+        register(UNSUPPORTED_ELEMENT, UnsupportedElementNode.class, fn -> false);
     }
 
     public static void registerType(String elementType, Class<? extends ElementNode> nodeClass) {

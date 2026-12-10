@@ -26,6 +26,7 @@ import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerConstants.*;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.Namespaces.FOX_NS;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.PROCESS_CONFIG;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.UNSUPPORTED_ELEMENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ScriptTaskConstants.SCRIPT_FORMAT_GROOVY;
 import static org.rj.modelgen.bpmn.intrep.model.ElementNodeInput.createInputFromAttribute;
 import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.extractAttributeValue;
@@ -246,11 +247,7 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
     public void reverseRenderModel(FlowNode flowNode, BpmnModelAssets modelAssets, String namespace, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         extractNodeMetadata(flowNode, namespace);
 
-        if (flowNode.getOutgoing() != null) {
-            this.connectedTo = flowNode.getOutgoing().stream()
-                    .map(outgoing -> new ElementConnection(outgoing.getTarget().getId(), extractValue(outgoing.getDomElement(), namespace, "name"), outgoing.getId()))
-                    .toList();
-        }
+        extractConnections(flowNode, namespace);
 
         List<ElementNodeInput> nodeInputs = reverseRender(flowNode, namespace, componentLibrary, globalVariableLibrary);
         setInputs(nodeInputs.isEmpty() ? new ArrayList<>() : nodeInputs);
@@ -260,6 +257,15 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
 
         applyFormatValuesToAllInputs(getInputs(), componentLibrary, globalVariableLibrary);
         applyIsProvidedToAllInputs(id, getInputs(), modelAssets, elementDefinition, getUniqueElementIdName());
+    }
+
+    @JsonIgnore
+    protected void extractConnections(FlowNode flowNode, String namespace) {
+        if (flowNode.getOutgoing() != null) {
+            this.connectedTo = flowNode.getOutgoing().stream()
+                    .map(outgoing -> new ElementConnection(outgoing.getTarget().getId(), extractValue(outgoing.getDomElement(), namespace, "name"), outgoing.getId()))
+                    .toList();
+        }
     }
 
     @JsonIgnore
@@ -592,6 +598,10 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
     @JsonIgnore
     public static ElementNode fromFlowNode(FlowNode flowNode, BpmnModelAssets modelAssets, String namespace, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         String elementType = ElementNodeTypeRegistry.resolveType(flowNode);
+        if (componentLibrary.getComponentByName(elementType).isEmpty()) {
+            LOG.warn("No component definition for BPMN element '{}' ({}); keeping it as a read-only placeholder", flowNode.getId(), UnsupportedElementNode.describe(flowNode));
+            elementType = UNSUPPORTED_ELEMENT;
+        }
         Class<? extends ElementNode> nodeClass = ElementNodeTypeRegistry.getNodeClass(elementType);
 
         ElementNode elementNode;

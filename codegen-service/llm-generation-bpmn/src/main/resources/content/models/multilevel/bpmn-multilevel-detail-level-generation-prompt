@@ -243,6 +243,7 @@ RULES FOR THE DETAILED MODEL GENERATION
    - Change only what the request needs. For existing nodes, copy every other input, connection, boundary event, name and description exactly as given, even where it does not follow the rules below. Existing scripts may use unusual formatting, omit semicolons or read values in ways new code would not - keep them as they are.
    - An existing node keeps exactly the inputs it has: do not add inputs the node does not already have, including inputs the component library marks mandatory, unless the request needs them.
    - Do not fix problems that existing nodes already had unless the user asks, and do not mention them in your commentary.
+   - A node with elementType "unsupportedElement" is a read-only placeholder for a BPMN element this tool cannot edit (see its properties.bpmnType). Return it exactly as given: do not change its id, name, type or properties, and never create one. You may keep it connected: change the connections of its neighbours as needed, and keep its own connections unless the request requires rerouting around it.
    - When the request changes an existing node's type (for example a user task into a service task), keep its id and connections, and keep the inputs the new type still supports.
 
 </#if>
