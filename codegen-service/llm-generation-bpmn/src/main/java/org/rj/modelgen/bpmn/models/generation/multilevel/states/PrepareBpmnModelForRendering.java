@@ -213,13 +213,15 @@ public class PrepareBpmnModelForRendering extends PrepareModelForRendering {
             if (input.hasProperties()) {
                 resolveInputList(node, isGenerated, input.getProperties(), definition == null ? null : definition.getProperties(), keys.get(i), stableIdName, scope, sourceScope, inputScope, nodeSnapshot);
             } else {
+                final boolean bareExpression = node.rendersBareExpression(input.getName());
                 final var sourceValue = nodeSnapshot == null || input.getValue() == null
                         ? null : nodeSnapshot.findInput(keys.get(i), input.getValue(), input.getVariableSource()).orElse(null);
                 if (sourceValue == null) {
-                    resolveInputValue(isGenerated, input, definition, scope.readResolver(node.getId(), inputScope));
+                    if (SCRIPT.toString().equals(input.getVariableSource())) input.setValue(scope.plainOwnVariableReads(node.getId(), inputScope, input.getValue()));
+                    resolveInputValue(isGenerated, input, definition, scope.readResolver(node.getId(), inputScope), bareExpression);
                 } else if (readsAnyOf(input.getValue(), scope.movedSince(sourceScope, node.getId(), inputScope))) {
                     // Unedited, but the raw value hardcodes an output path that has since changed (e.g. a renamed output variable)
-                    resolveInputValue(isGenerated, input, definition, scope.readResolverKeepingBindings(sourceScope, node.getId(), inputScope));
+                    resolveInputValue(isGenerated, input, definition, scope.readResolverKeepingBindings(sourceScope, node.getId(), inputScope), bareExpression);
                 } else {
                     // Unedited since reverse rendering: emit exactly what the source BPMN had
                     input.setValue(sourceValue.getRaw());
@@ -234,7 +236,7 @@ public class PrepareBpmnModelForRendering extends PrepareModelForRendering {
                 .anyMatch(reference -> outputNames.contains(PayloadPath.root(reference.path())));
     }
 
-    private void resolveInputValue(boolean isGenerated, ElementNodeInput input, BpmnComponent.InputVariable inputDefinition, ReadResolver reads) {
+    private void resolveInputValue(boolean isGenerated, ElementNodeInput input, BpmnComponent.InputVariable inputDefinition, ReadResolver reads, boolean bareExpression) {
         var inputValue = input.getValue();
         var inputSource = input.getVariableSource();
 
@@ -254,7 +256,9 @@ public class PrepareBpmnModelForRendering extends PrepareModelForRendering {
         }
 
         if (EXPRESSION.toString().equals(inputSource) && inputValue != null) {
-            inputValue = resolveExpression(stripQuotes(inputValue), input.getName(), globalVariableLibrary, reads);
+            inputValue = bareExpression
+                    ? resolveBareExpression(inputValue, globalVariableLibrary, reads)
+                    : resolveExpression(stripQuotes(inputValue), input.getName(), globalVariableLibrary, reads);
         }
 
         input.setValue(inputValue);

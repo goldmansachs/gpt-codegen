@@ -98,6 +98,7 @@ public class BpmnConstants {
 
     public static class CommonTaskConstants {
         public static final String OUTPUT_VAR_ATTR = "outputVariable";
+        public static final String OUTPUT_SCRIPT_INPUT = "outputScript";
         public static final String RESPONSE_VAR = "response";
         public static final String HEADER_INPUT = "headers";
         public static final String HEADER_NAME = "headerName";

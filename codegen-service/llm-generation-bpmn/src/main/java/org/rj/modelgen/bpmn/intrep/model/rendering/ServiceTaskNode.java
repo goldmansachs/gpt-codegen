@@ -33,6 +33,12 @@ public class ServiceTaskNode extends ElementNode {
         super(id, name, TASK_SERVICE_TASK);
     }
 
+    // The engine wraps a query parameter's expression in ${...} itself, so it is written bare.
+    @Override
+    public boolean rendersBareExpression(String inputName) {
+        return PARAM_EXPRESSION.equals(inputName);
+    }
+
     @JsonIgnore
     @Override
     public <B extends AbstractFlowNodeBuilder<B, E>, E extends FlowNode> BpmnModelInstance render(AbstractFlowNodeBuilder<B, E> builder, BpmnComponent elementDefinition, String namespace) {

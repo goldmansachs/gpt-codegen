@@ -123,6 +123,10 @@ public class BpmnScriptUtils {
         return new ExpressionTemplateConverter(groovy).toPayload(canonical, reads);
     }
 
+    public static String resolveBareExpression(String canonical, BpmnGlobalVariableLibrary globalVariableLibrary, ReadResolver reads) {
+        return new ExpressionTemplateConverter(new GroovyCanonicalConverter(globalVariableLibrary)).bareToPayload(canonical, reads);
+    }
+
     // In the replacement template $1 is the message, which defaults to "" for a messageless throw().
     public static String resolveErrorThrows(String inputValue, String replacement) {
         return ScriptCalls.replaceCallWithTemplate(inputValue, CANONICAL_THROW, replacement, "\"\"");
@@ -149,8 +153,13 @@ public class BpmnScriptUtils {
     // Whether a reverse-rendered value is treated as a script, expression template, or constant comes from the
     // input's definition, not its content; the source value is kept so an unedited value renders exactly as it was.
     public static void formatInputValue(ElementNodeInput input, BpmnComponent.InputVariable definition, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
+        formatInputValue(input, definition, false, componentLibrary, globalVariableLibrary);
+    }
+
+    // A bare expression is always an expression, so it is not classified by looking for ${...} in its content.
+    public static void formatInputValue(ElementNodeInput input, BpmnComponent.InputVariable definition, boolean bareExpression, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         String rawValue = input.getValue();
-        BpmnComponentInputSourceType source = InputSourceResolver.resolve(definition, input.getName(), rawValue);
+        BpmnComponentInputSourceType source = bareExpression ? BpmnComponentInputSourceType.EXPRESSION : InputSourceResolver.resolve(definition, input.getName(), rawValue);
         input.setVariableSource(source.toString());
         if (rawValue == null || rawValue.isEmpty()) return;
 
@@ -163,9 +172,7 @@ public class BpmnScriptUtils {
                         input.setRawPassthrough(true);
                         return rawValue;
                     });
-            case EXPRESSION -> InputSourceResolver.isConditionInput(input.getName())
-                    ? new ExpressionTemplateConverter(groovy).conditionToCanonical(rawValue)
-                    : new ExpressionTemplateConverter(groovy).toCanonical(rawValue);
+            case EXPRESSION -> expressionToCanonical(new ExpressionTemplateConverter(groovy), input.getName(), rawValue, bareExpression);
             case CONSTANT -> rawValue;
         };
         input.setValue(canonical);
@@ -173,6 +180,11 @@ public class BpmnScriptUtils {
 
     public static void formatInputValue(ElementNodeInput input, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
         formatInputValue(input, null, componentLibrary, globalVariableLibrary);
+    }
+
+    private static String expressionToCanonical(ExpressionTemplateConverter converter, String inputName, String rawValue, boolean bareExpression) {
+        if (bareExpression) return converter.bareToCanonical(rawValue);
+        return InputSourceResolver.isConditionInput(inputName) ? converter.conditionToCanonical(rawValue) : converter.toCanonical(rawValue);
     }
 
     public static void formatInputs(List<ElementNodeInput> inputs, List<BpmnComponent.InputVariable> definitions, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {

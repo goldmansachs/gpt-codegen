@@ -37,11 +37,12 @@ public final class GeneratedOutputMapper {
             return;
         }
         if (input.getValue() == null || input.isRawPassthrough()) return;
-        Map<String, String> outputs = scope.availableTo(node.getId(), topLevelInput);
+        Map<String, String> outputs = scope.mappableTo(node.getId(), topLevelInput);
         if (outputs.isEmpty()) return;
 
-        if (SCRIPT.toString().equals(input.getVariableSource())
-                || (EXPRESSION.toString().equals(input.getVariableSource()) && InputSourceResolver.isConditionInput(input.getName()))) {
+        boolean wholeExpression = EXPRESSION.toString().equals(input.getVariableSource())
+                && (InputSourceResolver.isConditionInput(input.getName()) || node.rendersBareExpression(input.getName()));
+        if (SCRIPT.toString().equals(input.getVariableSource()) || wholeExpression) {
             converter.mapGeneratedOutputs(input.getValue(), outputs).ifPresent(input::setValue);
         } else if (EXPRESSION.toString().equals(input.getVariableSource())) {
             input.setValue(ExpressionTemplateConverter.mapSegments(input.getValue(), inner -> converter.mapGeneratedOutputs(inner, outputs).orElse(inner)));

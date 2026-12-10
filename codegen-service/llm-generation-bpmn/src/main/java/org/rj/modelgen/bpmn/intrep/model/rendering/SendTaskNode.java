@@ -15,6 +15,7 @@ import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
 
 import java.util.List;
 
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.PARAM_EXPRESSION;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.TASK_SEND_TASK;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.SendTaskConstants.*;
 import static org.rj.modelgen.bpmn.intrep.model.common.ElementNodeSharedUtils.getAttrName;
@@ -27,6 +28,12 @@ public class SendTaskNode extends ElementNode {
 
     public SendTaskNode(String id, String name) {
         super(id, name, TASK_SEND_TASK);
+    }
+
+    // The engine wraps a query parameter's expression in ${...} itself, so it is written bare.
+    @Override
+    public boolean rendersBareExpression(String inputName) {
+        return PARAM_EXPRESSION.equals(inputName);
     }
 
     @JsonIgnore

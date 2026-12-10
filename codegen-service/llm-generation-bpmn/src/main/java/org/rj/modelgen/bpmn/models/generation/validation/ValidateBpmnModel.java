@@ -32,6 +32,7 @@ import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskCons
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.OUTPUT_MAPPING;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.SOURCE;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CallActivityTaskConstants.SOURCE_EXPRESSION;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_SCRIPT_INPUT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_VAR_ATTR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.RESPONSE_VAR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
@@ -684,7 +685,7 @@ public class ValidateBpmnModel {
         script = replaceNewLines(script);
 
         boolean isScriptValid = validateVariableReads(node, input, inputPath, startingPayload, nodePayload) && validateGlobalVariableReads(node, input, inputPath);
-        script = resolveScript(script, globalVariableLibrary, ReadResolver.PAYLOAD, null);
+        script = resolveScript(script, globalVariableLibrary, scriptReadResolver(node, input), null);
 
         // Replace throw(...) but don't use valid Groovy exception syntax as it would throw actual exception during evaluation
         script = resolveErrorThrows(script, "errorMessagePlaceholder = $1");
@@ -715,7 +716,7 @@ public class ValidateBpmnModel {
                 continue;
             }
 
-            boolean available = isAvailable(reference, nodePayload) || isAvailable(reference, startingPayload);
+            boolean available = isAvailable(reference, nodePayload) || isAvailable(reference, startingPayload) || readsOwnOutputVariable(node, input, reference);
             if (!available) {
                 invalidMessages.add(new IntermediateModelValidationError(String.format(
                         "Input '%s' in node '%s' reads variable '%s' which is not available at this point in the process. " +
@@ -725,6 +726,19 @@ public class ValidateBpmnModel {
             }
         }
         return isInputValid;
+    }
+
+    // An output script reads the response through the node's own output variable, which is a plain variable rather than a payload one.
+    private boolean readsOwnOutputVariable(ElementNode node, ElementNodeInput input, VariableReference reference) {
+        return OUTPUT_SCRIPT_INPUT.equals(input.getName())
+                && GeneratedOutputScope.outputVariableOf(componentLibrary, node.getElementType(), node).filter(reference.root()::equals).isPresent();
+    }
+
+    private ReadResolver scriptReadResolver(ElementNode node, ElementNodeInput input) {
+        if (!OUTPUT_SCRIPT_INPUT.equals(input.getName())) return ReadResolver.PAYLOAD;
+        return GeneratedOutputScope.outputVariableOf(componentLibrary, node.getElementType(), node)
+                .<ReadResolver>map(variable -> path -> variable.equals(PayloadPath.root(path)) ? path : ReadResolver.PAYLOAD.resolve(path))
+                .orElse(ReadResolver.PAYLOAD);
     }
 
     private static boolean isAvailable(VariableReference reference, Set<PayloadVariable> payload) {

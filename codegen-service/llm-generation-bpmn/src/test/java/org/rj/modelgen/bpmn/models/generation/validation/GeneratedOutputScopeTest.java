@@ -85,4 +85,60 @@ class GeneratedOutputScopeTest {
 
         assertFalse(scope.availableTo("Target", "entryScript").containsKey("result"));
     }
+
+    @Test
+    void aProducersOutputVariableIsReadableByNameInItsOwnOutputScriptAndTheNextNode() {
+        BpmnComponent component = new BpmnComponent();
+        component.setName(ELEMENT_TYPE);
+        component.setRequiredInputs(List.of(new BpmnComponent.InputVariable("outputVariable", "desc")));
+        BpmnComponentLibrary library = new BpmnComponentLibrary(List.of(component));
+        BpmnIntermediateModel model = new BpmnIntermediateModel();
+        model.setNodes(List.of(
+                producer("A", "Target", "result"),
+                producer("B", "Target2", null),
+                new ElementNode("Target", "Target", ELEMENT_TYPE),
+                new ElementNode("Target2", "Target2", ELEMENT_TYPE)));
+
+        GeneratedOutputScope scope = GeneratedOutputScope.of(model, library);
+
+        assertEquals("result", scope.availableTo("Target", "entryScript").get("result"));
+        assertEquals("response", scope.availableTo("Target2", "entryScript").get("response"));
+        assertEquals("result.entity", scope.readResolver("A", "outputScript").resolve("result.entity"));
+        assertEquals("payload.other", scope.readResolver("A", "outputScript").resolve("other"));
+        assertFalse(scope.availableTo("A", "entryScript").containsKey("result"));
+    }
+
+    @Test
+    void aProducersOwnOutputScriptReadsItsVariablePlainWithoutRewritingOtherReads() {
+        BpmnComponent component = new BpmnComponent();
+        component.setName(ELEMENT_TYPE);
+        component.setRequiredInputs(List.of(new BpmnComponent.InputVariable("outputVariable", "desc")));
+        BpmnComponentLibrary library = new BpmnComponentLibrary(List.of(component));
+        BpmnIntermediateModel model = new BpmnIntermediateModel();
+        model.setNodes(List.of(producer("A", "Target", "result"), new ElementNode("Target", "Target", ELEMENT_TYPE)));
+
+        GeneratedOutputScope scope = GeneratedOutputScope.of(model, library);
+
+        assertFalse(scope.availableTo("A", "outputScript").containsKey("result"));
+        assertFalse(scope.mappableTo("Target", "entryScript").containsKey("result"));
+    }
+
+    @Test
+    void aPayloadStyleReadOfTheProducersOwnVariableBecomesAPlainRead() {
+        BpmnComponent component = new BpmnComponent();
+        component.setName(ELEMENT_TYPE);
+        component.setRequiredInputs(List.of(new BpmnComponent.InputVariable("outputVariable", "desc")));
+        BpmnComponentLibrary library = new BpmnComponentLibrary(List.of(component));
+        BpmnIntermediateModel model = new BpmnIntermediateModel();
+        model.setNodes(List.of(producer("A", "Target", "serviceResponse"), new ElementNode("Target", "Target", ELEMENT_TYPE)));
+
+        GeneratedOutputScope scope = GeneratedOutputScope.of(model, library);
+
+        assertEquals("def r = serviceResponse; def c = serviceResponse.statusLine.statusCode; payload.other = serviceResponse.entity;",
+                scope.plainOwnVariableReads("A", "outputScript",
+                        "def r = payload.serviceResponse; def c = payload.serviceResponse.statusLine.statusCode; payload.other = payload.serviceResponse.entity;"));
+        assertEquals("payload.serviceResponse = 1; payload.serviceResponse.a = 2; payload.serviceResponseX = 3;",
+                scope.plainOwnVariableReads("A", "outputScript", "payload.serviceResponse = 1; payload.serviceResponse.a = 2; payload.serviceResponseX = 3;"));
+        assertEquals("def r = payload.serviceResponse;", scope.plainOwnVariableReads("A", "exitScript", "def r = payload.serviceResponse;"));
+    }
 }

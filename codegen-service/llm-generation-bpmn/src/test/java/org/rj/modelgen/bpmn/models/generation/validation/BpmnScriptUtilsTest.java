@@ -176,4 +176,30 @@ public class BpmnScriptUtilsTest {
     public void asExpression_stillEscapesQuotesOutsideInterpolation() {
         assertEquals("${x}\\\"y", BpmnScriptUtils.escapeGroovyAsExpression("${x}\"y"));
     }
+
+    @Test
+    public void resolveBareExpression_rendersReadsWithoutInterpolation() {
+        BpmnGlobalVariableLibrary globalVariableLibrary = currentUserIdLibrary();
+        ReadResolver generatedOutputs = path -> "reasonCode".equals(path) ? "payload.decision.reasonCode" : "payload." + path;
+
+        assertEquals("payload.requestId", BpmnScriptUtils.resolveBareExpression("getVariable('requestId')", globalVariableLibrary, ReadResolver.PAYLOAD));
+        assertEquals("payload.requestId", BpmnScriptUtils.resolveBareExpression("${payload.requestId}", globalVariableLibrary, ReadResolver.PAYLOAD));
+        assertEquals("payload.decision.reasonCode", BpmnScriptUtils.resolveBareExpression("getVariable('reasonCode')", globalVariableLibrary, generatedOutputs));
+        assertEquals("payload.requestId", BpmnScriptUtils.resolveBareExpression("\"${getVariable('requestId')}\"", globalVariableLibrary, ReadResolver.PAYLOAD));
+        assertEquals("'active'", BpmnScriptUtils.resolveBareExpression("'active'", globalVariableLibrary, ReadResolver.PAYLOAD));
+        assertEquals("${payload.requestId}", BpmnScriptUtils.resolveExpression("getVariable('requestId')", "parameterExpression", globalVariableLibrary, ReadResolver.PAYLOAD));
+    }
+
+    @Test
+    public void formatInputValue_readsABareExpressionBackAsAGetVariableAndRoundTrips() {
+        BpmnGlobalVariableLibrary globalVariableLibrary = currentUserIdLibrary();
+        ElementNodeInput input = ElementNodeInput.createConstant("parameterExpression", "payload.requestId");
+
+        BpmnScriptUtils.formatInputValue(input, null, true, BpmnComponentLibrary.fullLibrary(), globalVariableLibrary);
+
+        assertEquals("getVariable('requestId')", input.getValue());
+        assertEquals("EXPRESSION", input.getVariableSource());
+        assertEquals("payload.requestId", input.getRawValue());
+        assertEquals("payload.requestId", BpmnScriptUtils.resolveBareExpression(input.getValue(), globalVariableLibrary, ReadResolver.PAYLOAD));
+    }
 }

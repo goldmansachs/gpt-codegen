@@ -61,6 +61,12 @@ public final class ExpressionTemplateConverter {
         return toCanonical(expression);
     }
 
+    /** The reverse of {@link #bareToPayload}: a bare expression such as {@code payload.requestId} becomes {@code getVariable('requestId')}. */
+    public String bareToCanonical(String expression) {
+        if (expression == null || expression.isBlank()) return expression;
+        return innerToCanonical(withoutOuterTemplate(expression));
+    }
+
     public String toPayload(String canonical, ReadResolver reads) {
         if (canonical == null || canonical.isEmpty()) return canonical;
         ReadResolver resolver = reads == null ? ReadResolver.PAYLOAD : reads;
@@ -86,6 +92,24 @@ public final class ExpressionTemplateConverter {
             i++;
         }
         return out.toString();
+    }
+
+    /**
+     * Converts an expression that is written bare rather than as a template, because the consumer wraps it in
+     * {@code ${...}} itself. An outer {@code ${...}} the value already carries is removed.
+     */
+    public String bareToPayload(String canonical, ReadResolver reads) {
+        if (canonical == null || canonical.isBlank()) return canonical;
+        return innerToPayload(withoutOuterTemplate(canonical), reads == null ? ReadResolver.PAYLOAD : reads);
+    }
+
+    // A whole-value template is unwrapped even when the LLM quoted it; any other quoted value is a string literal and keeps its quotes.
+    private static String withoutOuterTemplate(String expression) {
+        String stripped = expression.strip();
+        boolean quoted = stripped.length() > 1 && (stripped.charAt(0) == '"' || stripped.charAt(0) == '\'') && stripped.charAt(0) == stripped.charAt(stripped.length() - 1);
+        String unquoted = quoted ? stripped.substring(1, stripped.length() - 1).strip() : stripped;
+        boolean wrapped = unquoted.startsWith("${") && GroovyTokenScanner.matchingBracket(unquoted, 1) == unquoted.length() - 1;
+        return wrapped ? unquoted.substring(2, unquoted.length() - 1) : stripped;
     }
 
     public String conditionToPayload(String canonical, ReadResolver reads) {

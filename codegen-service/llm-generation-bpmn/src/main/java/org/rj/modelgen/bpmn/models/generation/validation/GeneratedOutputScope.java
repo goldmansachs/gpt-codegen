@@ -11,14 +11,19 @@ import org.rj.modelgen.bpmn.script.PayloadPath;
 import org.rj.modelgen.bpmn.script.ReadResolver;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_SCRIPT_INPUT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_VAR_ATTR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.RESPONSE_VAR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerConstants.EXIT_SCRIPT_INPUT;
 
 /**
  * Where generated node outputs can be read: only in the node directly after the producer and in its own exitScript.
+ * A node's own output variable (e.g. a service task's {@code serviceResponse}, whose name the user chooses) is such an
+ * output too, and its own outputScript also reads it by name, so reading it gives the plain variable rather than a payload read.
  * Names also written as payload variables are left to the payload, so a canonical read means the same thing either way.
  */
 public final class GeneratedOutputScope {
@@ -31,6 +36,7 @@ public final class GeneratedOutputScope {
     private final Map<String, Map<String, String>> fromPredecessors = new HashMap<>();
     private final Map<String, Set<String>> conflictingOutputs = new HashMap<>();
     private final Map<String, Map<String, String>> own = new HashMap<>();
+    private final Map<String, String> ownVariables = new HashMap<>();
     private final Set<String> payloadRoots;
 
     private GeneratedOutputScope(Set<String> payloadRoots) {
@@ -51,6 +57,7 @@ public final class GeneratedOutputScope {
         for (ElementNode node : nodes) {
             Map<String, String> outputs = outputsOf(componentLibrary, node.getElementType(), node);
             if (!outputs.isEmpty()) own.put(node.getId(), outputs);
+            outputVariableOf(componentLibrary, node.getElementType(), node).ifPresent(variable -> ownVariables.put(node.getId(), variable));
             for (ElementConnection connection : Optional.ofNullable(node.getConnectedTo()).orElseGet(List::of)) {
                 mergeDroppingConflicts(connection.getTargetNode(), outputs);
             }
@@ -85,7 +92,20 @@ public final class GeneratedOutputScope {
                 outputs.put(output.getName(), resolveForProducer(output.getResolveValue(), producer));
             }
         });
+        outputVariableOf(componentLibrary, elementType, producer).ifPresent(variable -> outputs.putIfAbsent(variable, variable));
         return outputs;
+    }
+
+    /** The variable a node stores its response in: its outputVariable input, or the default when unset. Empty for nodes without that input. */
+    public static Optional<String> outputVariableOf(BpmnComponentLibrary componentLibrary, String elementType, ElementNode node) {
+        if (node == null) return Optional.empty();
+        boolean hasOutputVariable = componentLibrary.getComponentByName(elementType)
+                .map(BpmnComponent::getRequiredInputs)
+                .orElseGet(List::of).stream()
+                .anyMatch(input -> OUTPUT_VAR_ATTR.equals(input.getName()));
+        if (!hasOutputVariable) return Optional.empty();
+        String variable = node.findInput(OUTPUT_VAR_ATTR).map(ElementNodeInput::getValue).filter(v -> !v.isBlank()).orElse(RESPONSE_VAR);
+        return Optional.of(variable).filter(v -> v.matches("[A-Za-z_][A-Za-z0-9_]*"));
     }
 
     /** Fills in the producing node's output variable, e.g. {@code ${outputVariable}.statusLine.statusCode}. */
@@ -106,8 +126,29 @@ public final class GeneratedOutputScope {
         return available;
     }
 
+    /** A read of a node's own output variable through the payload (e.g. {@code payload.serviceResponse}) is written as the plain variable; assignments are left alone. */
+    public String plainOwnVariableReads(String nodeId, String inputName, String script) {
+        String ownVariable = ownVariables.get(nodeId);
+        if (script == null || !OUTPUT_SCRIPT_INPUT.equals(inputName) || ownVariable == null || payloadRoots.contains(ownVariable)) return script;
+        Pattern read = Pattern.compile("\\bpayload\\." + Pattern.quote(ownVariable) + "((?:\\.\\w+|\\[[^\\]]*\\])*+)(?!\\w)(?!\\s*(?:=(?!=)|\\+\\+|--|[-+*/]=))");
+        return read.matcher(script).replaceAll(match -> Matcher.quoteReplacement(ownVariable + match.group(1)));
+    }
+
+    /** The outputs whose reads are rewritten when reverse rendering: a plain variable that is its own path needs no rewriting. */
+    public Map<String, String> mappableTo(String nodeId, String inputName) {
+        Map<String, String> available = new LinkedHashMap<>(availableTo(nodeId, inputName));
+        available.entrySet().removeIf(entry -> entry.getKey().equals(entry.getValue()));
+        return available;
+    }
+
     public ReadResolver readResolver(String nodeId, String inputName) {
-        return resolverFor(availableTo(nodeId, inputName));
+        Map<String, String> available = availableTo(nodeId, inputName);
+        String ownVariable = ownVariables.get(nodeId);
+        if (OUTPUT_SCRIPT_INPUT.equals(inputName) && ownVariable != null && !payloadRoots.contains(ownVariable)) {
+            available = new LinkedHashMap<>(available);
+            available.putIfAbsent(ownVariable, ownVariable);
+        }
+        return resolverFor(available);
     }
 
     /** Outputs that the source model offered to this input with a path this scope no longer gives it (e.g. a renamed producer output variable). */

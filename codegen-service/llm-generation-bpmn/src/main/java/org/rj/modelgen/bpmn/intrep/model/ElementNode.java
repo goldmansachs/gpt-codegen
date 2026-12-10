@@ -399,6 +399,15 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
         }
     }
 
+    /**
+     * Whether the named EXPRESSION input is written bare ({@code payload.requestId}) rather than as a template
+     * ({@code ${payload.requestId}}) because whatever evaluates it wraps it in {@code ${...}} itself. The same input name
+     * can be a template on another node type, so each node type decides for its own inputs.
+     */
+    public boolean rendersBareExpression(String inputName) {
+        return false;
+    }
+
     private static BpmnComponent.InputVariable findDefinition(List<BpmnComponent.InputVariable> definitions, String inputName) {
         if (definitions == null || inputName == null) return null;
         return definitions.stream().filter(d -> inputName.equals(d.getName())).findFirst().orElse(null);
@@ -406,7 +415,7 @@ public class ElementNode implements GraphNode<String, String, ElementConnection>
 
     @JsonIgnore
     protected void formatInputValue(ElementNodeInput input, BpmnComponent.InputVariable definition, BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
-        BpmnScriptUtils.formatInputValue(input, definition, componentLibrary, globalVariableLibrary);
+        BpmnScriptUtils.formatInputValue(input, definition, rendersBareExpression(input.getName()), componentLibrary, globalVariableLibrary);
     }
 
     @JsonIgnore
