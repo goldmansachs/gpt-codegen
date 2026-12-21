@@ -2,6 +2,7 @@ package org.rj.modelgen.bpmn.component;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.StringUtils;
 import org.rj.modelgen.bpmn.component.common.BpmnComponentVariableType;
 import org.rj.modelgen.bpmn.component.common.BpmnComponentInputSourceType;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -65,6 +67,12 @@ public class BpmnComponent extends Component {
     }
 
     @JsonIgnore
+    public Set<String> getPersistentOutputNames() {
+        return Optional.ofNullable(generatedOutputs).orElseGet(List::of).stream()
+                .filter(Variable::isPersistent).map(Variable::getName).collect(Collectors.toSet());
+    }
+
+    @JsonIgnore
     public String generateSerializedPromptData(BpmnComponentLibrarySerializationOptions options) {
         final var result = new StringBuilder(String.format("Name: %s\nDescription: %s\nUsage: %s\n", name, description, usage));
 
@@ -91,7 +99,7 @@ public class BpmnComponent extends Component {
         if (options.shouldIncludeOutputs()) {
             if (generatedOutputs != null && !generatedOutputs.isEmpty()) {
                 result.append("Automatically-generated outputs: \n").append(generatedOutputs.stream()
-                                .map(Variable::getVariableSummary)
+                                .map(Variable::getOutputSummary)
                                 .collect(Collectors.joining(",\n")))
                         .append('\n');
             }
@@ -204,6 +212,7 @@ public class BpmnComponent extends Component {
         private BpmnComponentVariableType type;
         private boolean keyValue;
         private String resolveValue;
+        private boolean persistent;
 
         public Variable() {
             this(null, null);
@@ -260,6 +269,22 @@ public class BpmnComponent extends Component {
             this.resolveValue = resolveValue;
         }
 
+        @JsonIgnore
+        public boolean readsFieldOfVariable() {
+            return resolveValue != null && resolveValue.contains(".") && !resolveValue.startsWith("payload.") && !resolveValue.startsWith("${");
+        }
+
+        /** True when the output stays available as a process variable, so every node after the producer can read it and not only the next one. */
+        @JsonIgnore
+        public boolean isPersistent() {
+            return persistent;
+        }
+
+        @JsonProperty("persistent")
+        public void setPersistent(boolean persistent) {
+            this.persistent = persistent;
+        }
+
         protected List<String> buildSummaryComponents() {
             final List<String> components = new ArrayList<>();
             if (type != null && type != BpmnComponentVariableType.String) {
@@ -269,6 +294,14 @@ public class BpmnComponent extends Component {
                 components.add(description);
             }
             return components;
+        }
+
+        /** An output as the LLM is shown it: its summary and the nodes that can read it. */
+        @JsonIgnore
+        public String getOutputSummary() {
+            final List<String> components = buildSummaryComponents();
+            components.add(persistent ? "readable in every later node" : "readable only in the next node");
+            return String.format("  - %s (%s)", name, String.join("; ", components));
         }
 
         @JsonIgnore

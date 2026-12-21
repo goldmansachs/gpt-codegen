@@ -69,6 +69,11 @@
             <artifactId>groovy-console</artifactId>
             <version>${groovy-console.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.codehaus.groovy</groupId>
+            <artifactId>groovy-dateutil</artifactId>
+            <version>${groovy-console.version}</version>
+        </dependency>
 
         <!-- Logging -->
         <dependency>

@@ -28,6 +28,9 @@ public class BpmnComponentLibraryDetailLevelSelector implements ComponentLibrary
                     .collect(Collectors.toSet());
 
             return new BpmnComponentLibrary(baseLibrary.getFilteredLibrary(comp -> typesInUse.contains(comp.getName())).getComponents());
+        } else if (Boolean.TRUE.equals(payload.get(MultiLevelModelStandardPayloadData.MergedModelValidation)) && payload.get(MultiLevelModelStandardPayloadData.DetailLevelModel) != null) {
+            // the merged model of subproblems that were generated apart has no high-level model, and its nodes can be of any type
+            return baseLibrary;
         } else {
             throw new LlmGenerationModelException("BPMN action library detail selector could not find any intermediate model to parse");
         }

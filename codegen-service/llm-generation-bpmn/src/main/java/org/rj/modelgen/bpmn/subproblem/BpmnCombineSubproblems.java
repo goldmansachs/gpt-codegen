@@ -3,6 +3,7 @@ package org.rj.modelgen.bpmn.subproblem;
 import org.json.JSONObject;
 import org.rj.modelgen.bpmn.component.synthetic.types.BpmnSyntheticTerminateWorkflowNode;
 import org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes;
+import org.rj.modelgen.bpmn.intrep.model.BoundaryEventAttachment;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementConnection;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
@@ -10,6 +11,11 @@ import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.bpmn.intrep.model.SubProcessConfig;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnModelAssets;
 import org.rj.modelgen.bpmn.intrep.model.assets.BpmnUIComponent;
+import org.rj.modelgen.bpmn.models.generation.base.signals.BpmnGenerationSignals;
+import org.rj.modelgen.llm.state.ModelInterfaceSignal;
+import org.rj.modelgen.llm.subproblem.data.SubproblemDecompositionPayloadData;
+import org.rj.modelgen.llm.subproblem.data.SubproblemDecompositionSignals;
+import reactor.core.publisher.Mono;
 import org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelModelStandardPayloadData;
 import org.rj.modelgen.llm.models.generation.multilevel.MultiLevelGenerationModelStates;
 import org.rj.modelgen.llm.statemodel.data.common.StandardModelData;
@@ -22,8 +28,10 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.IS_INTERRUPTING;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.MESSAGE_REF;
@@ -38,6 +46,28 @@ public class BpmnCombineSubproblems extends CombineSubproblems {
 
     public BpmnCombineSubproblems() {
         super(BpmnCombineSubproblems.class);
+    }
+
+    private Map<String, NodeIdRenames> renamesBySubprocess = new HashMap<>();
+
+    @Override
+    protected Mono<ModelInterfaceSignal> execute(ModelInterfaceSignal inputSignal) {
+        if (Boolean.TRUE.equals(getPayload().get(MultiLevelModelStandardPayloadData.MergedModelValidation))) {
+            return outboundSignal(SubproblemDecompositionSignals.SubproblemDecompositionCompleted, "The subproblems are already merged").mono();
+        }
+        return super.execute(inputSignal).flatMap(signal -> {
+            final boolean merged = SubproblemDecompositionSignals.SubproblemDecompositionCompleted.toString().equals(signal.getId()) && shouldDecomposeIntoSubproblems() && subproblemsWereGeneratedApart();
+            if (!merged) return Mono.just(signal);
+            getPayload().put(MultiLevelModelStandardPayloadData.MergedModelValidation, true);
+            if (getModel() != null) getModel().resetAllInvokeCounts();
+            return outboundSignal(BpmnGenerationSignals.ValidateCombinedModel, "The merged model is to be validated").mono();
+        });
+    }
+
+    // A copilot edit starts from one consistent model, so its subproblems are not generated apart
+    private boolean subproblemsWereGeneratedApart() {
+        return getPayload().get(StandardModelData.CanvasModel.toString()) == null
+                && getPayload().get(SubproblemDecompositionPayloadData.SubproblemCount) instanceof Integer count && count > 1;
     }
 
     @Override
@@ -65,13 +95,83 @@ public class BpmnCombineSubproblems extends CombineSubproblems {
         final var attachResult = attachSubprocessModels(model, subproblems, mainProcess);
         if (attachResult.isErr()) return Result.Err(attachResult.getError());
 
-        // 3. post-processing: connect process to subprocess, inject synthetic nodes, validation
+        // 3. post-processing: connect process to subprocess, make node ids unique, validation
         reconcileSubprocessReferences(model);
-        BpmnSyntheticTerminateWorkflowNode.addTerminateWorkflowSubprocess(model);
+        renamesBySubprocess = ensureNodeIdUniqueness(model);
+        // a merged model that is validated gets the components the system adds once it is valid, so the LLM is not asked to fix them
+        if (!subproblemsWereGeneratedApart()) {
+            BpmnSyntheticTerminateWorkflowNode.addTerminateWorkflowSubprocess(model);
+        }
         warnOnUnresolvedDependencies(model);
 
         return Result.Ok(model);
     }
+
+    // A subprocess node or boundary event that uses an id of the main process or of an earlier subprocess gets its subprocess id as a prefix, and what names it in that subprocess follows.
+    static Map<String, NodeIdRenames> ensureNodeIdUniqueness(BpmnIntermediateModel merged) {
+        final Map<String, NodeIdRenames> renamesBySubprocess = new HashMap<>();
+        if (!merged.hasSubModels()) return renamesBySubprocess;
+        final Set<String> used = elementIds(merged);
+        for (BpmnIntermediateModel body : merged.getSubModels()) {
+            final String subProcessId = body.getSubProcessConfig() != null ? body.getSubProcessConfig().getSubProcessId() : null;
+            final String prefix = subProcessId != null ? subProcessId + "_" : "";
+            final Set<String> ownIds = elementIds(body);
+            final NodeIdRenames renames = new NodeIdRenames();
+            for (String id : ownIds) {
+                if (!used.contains(id)) continue;
+                String renamed = prefix + id;
+                for (int i = 2; used.contains(renamed) || ownIds.contains(renamed) || renames.isNewId(renamed); i++) renamed = prefix + id + "_" + i;
+                renames.add(id, renamed);
+            }
+            used.addAll(ownIds);
+            used.addAll(renames.newIds());
+            if (!renames.isEmpty()) {
+                renameNodes(body, renames);
+                if (subProcessId != null) renamesBySubprocess.put(subProcessId, renames);
+            }
+        }
+        return renamesBySubprocess;
+    }
+
+    private static Set<String> elementIds(BpmnIntermediateModel level) {
+        return level.getNodes().stream()
+                .flatMap(node -> Stream.concat(Stream.of(node.getId()), Stream.ofNullable(node.getEvents()).flatMap(Collection::stream).map(BoundaryEventAttachment::getId)))
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    private static void renameNodes(BpmnIntermediateModel body, NodeIdRenames renames) {
+        for (ElementNode node : body.getNodes()) {
+            retarget(node.getConnectedTo(), renames);
+            if (node.getEvents() != null) node.getEvents().forEach(event -> retarget(event.getConnectedTo(), renames));
+            if (node.getInputs() != null) renameInputReferences(node.getInputs(), renames);
+        }
+        for (ElementNode node : body.getNodes()) {
+            node.setId(renames.newId(node.getId()));
+            if (node.getEvents() != null) node.getEvents().forEach(event -> event.setId(renames.newId(event.getId())));
+        }
+    }
+
+    private static void retarget(Collection<ElementConnection> connections, NodeIdRenames renames) {
+        if (connections == null) return;
+        connections.forEach(connection -> connection.setTargetNode(renames.newId(connection.getTargetNode())));
+    }
+
+    // an input that names a node of the subprocess: a constant such as the default path of a gateway, or the source node of a getVariable() read
+    private static void renameInputReferences(List<ElementNodeInput> inputs, NodeIdRenames renames) {
+        for (ElementNodeInput input : inputs) {
+            if (input.hasProperties()) {
+                renameInputReferences(input.getProperties(), renames);
+            } else if ("CONSTANT".equals(input.getVariableSource()) && renames.isRenamed(input.getValue())) {
+                input.setValue(renames.newId(input.getValue()));
+            } else if (("SCRIPT".equals(input.getVariableSource()) || "EXPRESSION".equals(input.getVariableSource())) && input.getValue() != null) {
+                input.setValue(SOURCE_NODE_READ.matcher(input.getValue()).replaceAll(read ->
+                        Matcher.quoteReplacement(read.group(1) + renames.newId(read.group(4)) + read.group(5))));
+            }
+        }
+    }
+
+    private static final Pattern SOURCE_NODE_READ = Pattern.compile("(getVariable\\(\\s*(['\"])[^'\"]*\\2\\s*,\\s*(['\"]))([^'\"]+)(\\3\\s*\\))");
 
     private BpmnIntermediateModel parseMainProcess(SubproblemDetails primary) {
         final BpmnIntermediateModel model = BpmnIntermediateModel.fromJson(
@@ -333,6 +433,12 @@ public class BpmnCombineSubproblems extends CombineSubproblems {
         });
     }
 
+    private void renameUnresolvedInputs(BpmnModelAssets assets, String subProcessId) {
+        if (assets.getUnresolvedInputs() == null) return;
+        final NodeIdRenames renames = renamesBySubprocess.getOrDefault(subProcessId, NodeIdRenames.NONE);
+        assets.getUnresolvedInputs().forEach(input -> input.setNodeId(renames.newId(input.getNodeId())));
+    }
+
     // Combines model assets from all subproblems into a single authoritative BpmnModelAssets.
     // Delegates deduplication semantics to BpmnModelAssets.merge(List<>).
     private void combineModelAssets(int subproblemCount) {
@@ -340,6 +446,7 @@ public class BpmnCombineSubproblems extends CombineSubproblems {
         for (int i = 0; i < subproblemCount; i++) {
             final Object raw = getPayload().getData().get(subproblemAssetsKey(i));
             if (raw instanceof BpmnModelAssets assets) {
+                renameUnresolvedInputs(assets, getPayload().getOrElse(SubproblemDecomposition.getSubproblemToSubprocessDataKey(i), (String) null));
                 perSubproblemAssets.add(assets);
             }
         }

@@ -11,6 +11,8 @@ import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibrary;
 import org.rj.modelgen.bpmn.generation.BpmnModelGenerationFunction;
 import org.rj.modelgen.bpmn.generation.BpmnReverseRenderFunction;
+import org.rj.modelgen.bpmn.intrep.model.BoundaryEventAttachment;
+import org.rj.modelgen.bpmn.intrep.model.NodeOrigin;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 import org.rj.modelgen.llm.util.Util;
@@ -20,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -159,5 +162,84 @@ class ErrorEventRoundTripTest {
         assertEquals("Error_src", errorReferencedBy(rendered, "Guard").getId());
         assertNotNull(errorReferencedBy(rendered, "Failure"), "the reference must resolve to an error that is still emitted");
         assertEquals("Error_second", errorReferencedBy(rendered, "Failure").getId());
+    }
+
+    private static ErrorEventDefinition definitionOf(BpmnModelInstance rendered, String eventId) {
+        return rendered.getModelElementById(eventId).getChildElementsByType(ErrorEventDefinition.class).iterator().next();
+    }
+
+    // in the pipeline the origins are stamped from the baseline before rendering
+    private static void markAllExisting(BpmnIntermediateModel model) {
+        model.getNodes().forEach(node -> {
+            node.setOrigin(NodeOrigin.EXISTING);
+            if (node.getEvents() != null) node.getEvents().forEach(e -> e.setOrigin(NodeOrigin.EXISTING));
+        });
+    }
+
+    private static void markGenerated(BpmnIntermediateModel model, String eventId) {
+        markAllExisting(model);
+        model.getNodes().forEach(node -> {
+            if (node.getEvents() != null) node.getEvents().stream().filter(e -> eventId.equals(e.getId())).forEach(e -> e.setOrigin(NodeOrigin.GENERATED));
+        });
+    }
+
+    @Test
+    void aGeneratedErrorBoundaryEventStoresTheCaughtErrorInTheVariablesTheLibraryNames() {
+        BpmnModelInstance rendered = renderAfterEdit(model -> markGenerated(model, "Guard"));
+
+        assertEquals("errorCode", definitionOf(rendered, "Guard").getCamundaErrorCodeVariable());
+        assertEquals("errorMessage", definitionOf(rendered, "Guard").getCamundaErrorMessageVariable());
+    }
+
+    @Test
+    void anExistingErrorEventThatWasNotChangedIsLeftWithoutVariables() {
+        BpmnModelInstance rendered = renderAfterEdit(model -> { markAllExisting(model); rename(model, "Done"); });
+
+        assertNull(definitionOf(rendered, "Guard").getCamundaErrorCodeVariable());
+        assertNull(definitionOf(rendered, "Guard").getCamundaErrorMessageVariable());
+    }
+
+    @Test
+    void anExistingErrorEventThatTheModelGivesVariableNamesStoresTheCaughtErrorInThem() {
+        BpmnModelInstance rendered = renderAfterEdit(model -> {
+            markAllExisting(model);
+            model.getNodes().forEach(node -> {
+                if (node.getEvents() != null) node.getEvents().stream().filter(e -> "Guard".equals(e.getId())).forEach(e -> {
+                    e.getInputs().add(ElementNodeInput.createInputFromAttribute("errorCodeVariable", "failureCode", true));
+                    e.getInputs().add(ElementNodeInput.createInputFromAttribute("errorMessageVariable", "failureMessage", true));
+                });
+            });
+        });
+
+        assertEquals("failureCode", definitionOf(rendered, "Guard").getCamundaErrorCodeVariable());
+        assertEquals("failureMessage", definitionOf(rendered, "Guard").getCamundaErrorMessageVariable());
+    }
+
+    @Test
+    void theVariableNamesOfAnExistingEventAreReverseRenderedAsInputs() {
+        final String namedSource = namedSource();
+        var source = Bpmn.readModelFromStream(new ByteArrayInputStream(namedSource.getBytes(StandardCharsets.UTF_8)));
+        BpmnIntermediateModel reverseRendered = new BpmnReverseRenderFunction(BpmnComponentLibrary.defaultLibrary(), BpmnGlobalVariableLibrary.empty(), DEFAULT_NAMESPACE_URI)
+                .reverseRenderModelToIR(source, null, null).getValue();
+
+        var guard = reverseRendered.getNodes().stream().flatMap(node -> node.getEvents() == null ? Stream.<BoundaryEventAttachment>empty() : node.getEvents().stream())
+                .filter(e -> "Guard".equals(e.getId())).findFirst().orElseThrow();
+        assertEquals("myCode", guard.findInput("errorCodeVariable").orElseThrow().getValue());
+        assertEquals("myMessage", guard.findInput("errorMessageVariable").orElseThrow().getValue());
+    }
+
+    private static String namedSource() {
+        return SOURCE
+                .replace("xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"", "xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" xmlns:camunda=\"http://camunda.org/schema/1.0/bpmn\"")
+                .replace("<bpmn:errorEventDefinition id=\"ErrDef\" errorRef=\"Error_src\"/>",
+                        "<bpmn:errorEventDefinition id=\"ErrDef\" errorRef=\"Error_src\" camunda:errorCodeVariable=\"myCode\" camunda:errorMessageVariable=\"myMessage\"/>");
+    }
+
+    @Test
+    void aTouchedBoundaryEventKeepsTheVariableNamesOfItsSource() {
+        BpmnModelInstance rendered = renderAfterEdit(namedSource(), model -> { markAllExisting(model); rename(model, "Guard"); });
+
+        assertEquals("myCode", definitionOf(rendered, "Guard").getCamundaErrorCodeVariable());
+        assertEquals("myMessage", definitionOf(rendered, "Guard").getCamundaErrorMessageVariable());
     }
 }

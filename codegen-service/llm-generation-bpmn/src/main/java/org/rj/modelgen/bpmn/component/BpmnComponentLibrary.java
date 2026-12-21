@@ -57,6 +57,24 @@ public class BpmnComponentLibrary extends ComponentLibrary<BpmnComponent> {
         return generateSerializedPromptData(BpmnComponentLibrarySerializationOptions.defaultOptions());
     }
 
+    /** The variables every node can read: the persistent generated outputs, and the variable whose field a generated output reads (taskResult for taskResult.approval). */
+    @JsonIgnore
+    public Set<String> getPersistentVariables() {
+        final Set<String> names = new HashSet<>();
+        for (BpmnComponent component : components) {
+            names.addAll(component.getPersistentOutputNames());
+            Optional.ofNullable(component.getGeneratedOutputs()).orElseGet(List::of).stream()
+                    .filter(BpmnComponent.Variable::readsFieldOfVariable)
+                    .forEach(output -> names.add(output.getResolveValue().split("[.\\[]")[0]));
+        }
+        return names;
+    }
+
+    @JsonIgnore
+    public boolean isPersistentVariable(String name) {
+        return getPersistentVariables().contains(name);
+    }
+
     @JsonIgnore
     public String generateSerializedPromptData(BpmnComponentLibrarySerializationOptions options) {
         return components.stream()

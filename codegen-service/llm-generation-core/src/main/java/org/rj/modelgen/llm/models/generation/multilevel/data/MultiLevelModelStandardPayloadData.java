@@ -17,6 +17,8 @@ public enum MultiLevelModelStandardPayloadData {
     ImpactAnalysisMaskingInstructions,
     OriginalDetailLevelModel,
     InitialValidations,
+    MergedModelValidation,
+    MergedModelRetries,
     ModelFactory,
     GeneratedTests,
     UIComponents,

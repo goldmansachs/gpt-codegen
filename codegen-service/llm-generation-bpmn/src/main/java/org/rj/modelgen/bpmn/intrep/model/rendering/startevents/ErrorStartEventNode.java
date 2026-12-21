@@ -13,12 +13,15 @@ import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibrary;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
+import org.rj.modelgen.bpmn.intrep.model.NodeOrigin;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.ERROR_START_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.addCaughtErrorVariableInputs;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.applyCaughtErrorVariables;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.errorCodeOf;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateError;
 
@@ -62,6 +65,7 @@ public class ErrorStartEventNode extends ElementNode {
     private void resolveErrorInto(ErrorEventDefinition errorEventDefinition, BpmnModelInstance modelInstance) {
         findInput(ERROR_REF).map(ElementNodeInput::getValue).filter(code -> !code.isBlank())
                 .ifPresent(code -> errorEventDefinition.setError(resolveOrCreateError(modelInstance, code)));
+        applyCaughtErrorVariables(errorEventDefinition, findInput(ERROR_CODE_VARIABLE), findInput(ERROR_MESSAGE_VARIABLE), getOrigin() == NodeOrigin.EXISTING);
     }
 
     @JsonIgnore
@@ -72,6 +76,7 @@ public class ErrorStartEventNode extends ElementNode {
             for (EventDefinition ed : startEvent.getEventDefinitions()) {
                 if (ed instanceof ErrorEventDefinition errorDefinition) {
                     addInputInReverseRender(inputs, ERROR_REF, errorCodeOf(errorDefinition));
+                    addCaughtErrorVariableInputs(errorDefinition, inputs);
                 }
             }
         }

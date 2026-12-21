@@ -5,11 +5,18 @@ import org.camunda.bpm.model.bpmn.instance.BaseElement;
 import org.camunda.bpm.model.bpmn.instance.ErrorEventDefinition;
 import org.camunda.bpm.model.bpmn.instance.Message;
 import org.camunda.bpm.model.xml.ModelInstance;
+import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
 
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.ERROR_CODE;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.ERROR_CODE_VARIABLE;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.ERROR_MESSAGE;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.ERROR_MESSAGE_VARIABLE;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.ERROR_REF;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ReceiveTaskConstants.MESSAGE_PREFIX;
 
@@ -40,6 +47,31 @@ public final class BpmnDefinitionElementResolver {
         var error = definition.getError();
         if (error != null && error.getErrorCode() != null && !error.getErrorCode().isBlank()) return error.getErrorCode();
         return definition.getDomElement().getAttribute(ERROR_REF);
+    }
+
+    /**
+     * Names the variables the caught error is stored in: the event's {@code errorCodeVariable} and {@code errorMessageVariable} inputs, or
+     * {@code errorCode} and {@code errorMessage}. An event of an existing model that names none keeps none.
+     */
+    public static void applyCaughtErrorVariables(ErrorEventDefinition definition, Optional<ElementNodeInput> codeVariable, Optional<ElementNodeInput> messageVariable, boolean isExisting) {
+        final String code = valueOrDefault(codeVariable, isExisting ? null : ERROR_CODE);
+        final String message = valueOrDefault(messageVariable, isExisting ? null : ERROR_MESSAGE);
+        if (code != null) definition.setCamundaErrorCodeVariable(code);
+        if (message != null) definition.setCamundaErrorMessageVariable(message);
+    }
+
+    /** The reverse of {@link #applyCaughtErrorVariables}: an event that already names the variables keeps its names as inputs. */
+    public static void addCaughtErrorVariableInputs(ErrorEventDefinition definition, List<ElementNodeInput> inputs) {
+        addInputIfNamed(inputs, ERROR_CODE_VARIABLE, definition.getCamundaErrorCodeVariable());
+        addInputIfNamed(inputs, ERROR_MESSAGE_VARIABLE, definition.getCamundaErrorMessageVariable());
+    }
+
+    private static String valueOrDefault(Optional<ElementNodeInput> input, String defaultName) {
+        return input.map(ElementNodeInput::getValue).filter(name -> !name.isBlank()).orElse(defaultName);
+    }
+
+    private static void addInputIfNamed(List<ElementNodeInput> inputs, String inputName, String variable) {
+        if (variable != null && !variable.isBlank()) inputs.add(ElementNodeInput.createInputFromAttribute(inputName, variable, true));
     }
 
     // model-level error definition

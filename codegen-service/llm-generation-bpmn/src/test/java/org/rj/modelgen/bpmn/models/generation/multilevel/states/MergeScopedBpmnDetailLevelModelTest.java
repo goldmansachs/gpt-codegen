@@ -29,7 +29,12 @@ class MergeScopedBpmnDetailLevelModelTest {
             """;
 
     private static BpmnIntermediateModel merge(String original, String generated, ImpactAnalysisResult impact) {
+        return merge(original, generated, impact, false);
+    }
+
+    private static BpmnIntermediateModel merge(String original, String generated, ImpactAnalysisResult impact, boolean retryOfMergedModel) {
         final var payload = new ModelInterfacePayload();
+        if (retryOfMergedModel) payload.put(MultiLevelModelStandardPayloadData.MergedModelValidation, true);
         payload.put(MultiLevelModelStandardPayloadData.SerializedReverseRender, original);
         payload.put(MultiLevelModelStandardPayloadData.DetailLevelModel, generated);
         payload.put(MultiLevelModelStandardPayloadData.ImpactAnalysis, impact);
@@ -298,5 +303,54 @@ class MergeScopedBpmnDetailLevelModelTest {
 
         assertTrue(node(merged, "escalationHandler").isPresent(),
                 "a node reachable only via a boundary event's escalation flow must not be dropped as unreachable");
+    }
+
+    @Test
+    void theRetryOfAMergedModelDoesNotChangeTheConnectionsOfANode() {
+        final String generated = """
+                {"nodes":[
+                  {"id":"mainScript","name":"Main script","elementType":"scriptTask","connectedTo":[{"targetNode":"subScript"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("mainScript"), false, List.of(), "fix the script");
+
+        final var merged = merge(MODEL_WITH_EVENT_SUBPROCESS, generated, impact, true);
+
+        final var mainScript = node(merged, "mainScript").orElseThrow();
+        assertEquals(List.of("end"), mainScript.getConnectedTo().stream().map(c -> c.getTargetNode()).toList());
+        assertEquals(List.of("subStart", "subScript", "subEnd"), ids(merged.getSubModels().get(0).getNodes()));
+    }
+
+    @Test
+    void theRetryOfAMergedModelKeepsTheFixOfAScriptAndLeavesOutANewNode() {
+        final String generated = """
+                {"nodes":[
+                  {"id":"mainScript","name":"Main script","elementType":"scriptTask","connectedTo":[{"targetNode":"extra"}],
+                   "inputs":[{"name":"script","value":"setVariable('a', 1, 'Integer')","variableSource":"SCRIPT"}]},
+                  {"id":"extra","name":"Extra","elementType":"scriptTask","connectedTo":[{"targetNode":"end"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("mainScript"), false, List.of(), "fix the script");
+
+        final var merged = merge(MODEL_WITH_EVENT_SUBPROCESS, generated, impact, true);
+
+        final var mainScript = node(merged, "mainScript").orElseThrow();
+        assertEquals("setVariable('a', 1, 'Integer')", mainScript.getInputs().get(0).getValue());
+        assertEquals(List.of("end"), mainScript.getConnectedTo().stream().map(c -> c.getTargetNode()).toList());
+        assertEquals(List.of("processConfig", "start", "mainScript", "end"), ids(merged.getNodes()));
+    }
+
+    @Test
+    void aScopedRetryThatIsNotOfAMergedModelKeepsTheConnectionsTheLlmGave() {
+        final String generated = """
+                {"nodes":[
+                  {"id":"mainScript","name":"Main script","elementType":"scriptTask","connectedTo":[{"targetNode":"start"}]}
+                ]}
+                """;
+        final var impact = new ImpactAnalysisResult(List.of("mainScript"), false, List.of(), "rewire");
+
+        final var merged = merge(MODEL_WITH_EVENT_SUBPROCESS, generated, impact);
+
+        assertEquals(List.of("start"), node(merged, "mainScript").orElseThrow().getConnectedTo().stream().map(c -> c.getTargetNode()).toList());
     }
 }

@@ -379,6 +379,8 @@ public class BpmnMultiLevelGenerationModel extends MultiLevelGenerationModel<Bpm
                 .withNewState(postCombinePrepareForRendering)
                 .withRemovedRule(new ModelInterfaceTransitionRule.Reference(combineId, completedSignal, generateModelId))
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(combineId, completedSignal, postCombineId))
+                .withNewRule(new ModelInterfaceTransitionRule.Reference(combineId, BpmnGenerationSignals.ValidateCombinedModel.toString(), BpmnAdditionalModelStates.DetailLevelBpmnIRModelValidation.toString()))
+                .withNewRule(new ModelInterfaceTransitionRule.Reference(BpmnAdditionalModelStates.DetailLevelBpmnIRModelValidation.toString(), BpmnGenerationSignals.IntermediateModelIsValid.toString(), postCombineId))
                 .withNewRule(new ModelInterfaceTransitionRule.Reference(postCombineId, StandardSignals.SUCCESS.toString(), generateModelId));
     }
 

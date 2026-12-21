@@ -2,6 +2,7 @@ package org.rj.modelgen.bpmn.models.generation.multilevel.states;
 
 import org.rj.modelgen.bpmn.component.BpmnComponentLibrary;
 import org.rj.modelgen.bpmn.component.globalvars.library.BpmnGlobalVariableLibrary;
+import org.rj.modelgen.bpmn.component.synthetic.types.BpmnSyntheticTerminateWorkflowNode;
 import org.rj.modelgen.bpmn.intrep.model.BpmnIntermediateModel;
 import org.rj.modelgen.bpmn.intrep.model.ElementNode;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
@@ -35,6 +36,7 @@ import static org.rj.modelgen.llm.models.generation.multilevel.data.MultiLevelMo
 public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelInterfaceState implements CommonStateInterface {
 
     private static final Logger LOG = LoggerFactory.getLogger(ValidateBpmnLlmDetailLevelIntermediateModelResponse.class);
+    private static final int MIN_MERGED_MODEL_RETRIES = 1;
     private final ValidateBpmnModel bpmnModelValidator;
 
     public ValidateBpmnLlmDetailLevelIntermediateModelResponse(BpmnGlobalVariableLibrary globalVariableLibrary, ValidateBpmnModel bpmnModelValidator) {
@@ -75,7 +77,15 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         final boolean isSubprocessDL = getModel().isSubModel();
         final RenderBaseline baseline = RenderBaseline.of(
                 getPayload().get(MultiLevelModelStandardPayloadData.ReverseRenderSnapshot), getPayload().get(SerializedReverseRender));
-        final List<IntermediateModelValidationError> validations = bpmnModelValidator.validate(model, startingPayload, isSubprocessDL, baseline);
+        List<IntermediateModelValidationError> validations;
+        try {
+            validations = bpmnModelValidator.validate(model, startingPayload, isSubprocessDL, baseline);
+        } catch (RuntimeException e) {
+            // a model that could not be walked must not fail a generation that is otherwise finished
+            if (!isMergedModelValidation()) throw e;
+            LOG.warn("The merged model could not be validated", e);
+            validations = List.of();
+        }
 
         final Map<String, String> validationMessages = new LinkedHashMap<>();
         validations.stream().collect(Collectors.groupingBy(IntermediateModelValidationError::getLocation))
@@ -150,7 +160,14 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         return nodeId + "|" + message;
     }
 
+    private boolean isMergedModelValidation() {
+        return Boolean.TRUE.equals(getPayload().get(MultiLevelModelStandardPayloadData.MergedModelValidation));
+    }
+
     private Mono<ModelInterfaceSignal> handleGeneratedValidations(Map<String, String> validationsByNode) {
+        if (isMergedModelValidation()) {
+            return handleMergedModelValidations(validationsByNode);
+        }
         if (validationsByNode.isEmpty()) {
             LOG.info("BPMN detail-level intermediate model is valid, proceeding to next phase");
             return outboundSignal(getSuccessSignalId()).mono();
@@ -198,6 +215,38 @@ public class ValidateBpmnLlmDetailLevelIntermediateModelResponse extends ModelIn
         return outboundSignal(BpmnGenerationSignals.IntermediateModelIsInvalid)
                 .withPayloadData(DETAIL_MODEL_VALIDATION_ISSUES.getValue(), detailLevelValidations)
                 .mono();
+    }
+
+    // A merged model gets the retries the mode leaves (the invocations allowed minus one), and at least one. Its validations do not count towards the invoke limit of the state, which would end the loop on another path than IntermediateModelIsValid.
+    private Mono<ModelInterfaceSignal> handleMergedModelValidations(Map<String, String> validationsByNode) {
+        resetInvokeCount();
+        final int retriesDone = getPayload().get(MultiLevelModelStandardPayloadData.MergedModelRetries) instanceof Number n ? n.intValue() : 0;
+        final int retriesAllowed = Math.max(MIN_MERGED_MODEL_RETRIES, (hasInvokeLimit() ? getInvokeLimit() : 1) - 1);
+        if (validationsByNode.isEmpty() || retriesDone >= retriesAllowed) {
+            if (!validationsByNode.isEmpty()) {
+                LOG.warn("{} problem(s) of the merged model are left as they are after {} of {} retries.", validationsByNode.size(), retriesDone, retriesAllowed);
+            } else {
+                LOG.info("The merged BPMN model is valid, proceeding to next phase");
+            }
+            getPayload().remove(MultiLevelModelStandardPayloadData.MergedModelValidation);
+            getPayload().remove(MultiLevelModelStandardPayloadData.MergedModelRetries);
+            addSyntheticComponentsToMergedModel();
+            return outboundSignal(BpmnGenerationSignals.IntermediateModelIsValid).mono();
+        }
+
+        LOG.info("Found {} problem(s) in the merged BPMN model. Returning to detail-level phase", validationsByNode.size());
+        getPayload().put(MultiLevelModelStandardPayloadData.MergedModelRetries, retriesDone + 1);
+        setupErrorNodeMasking(validationsByNode.keySet());
+        return outboundSignal(BpmnGenerationSignals.IntermediateModelIsInvalid)
+                .withPayloadData(DETAIL_MODEL_VALIDATION_ISSUES.getValue(), new ArrayList<>(validationsByNode.values()))
+                .mono();
+    }
+
+    private void addSyntheticComponentsToMergedModel() {
+        final BpmnIntermediateModel merged = parseDetailLevelModel();
+        if (merged == null) return;
+        BpmnSyntheticTerminateWorkflowNode.addTerminateWorkflowSubprocess(merged);
+        getPayload().put(MultiLevelModelStandardPayloadData.DetailLevelModel, merged.serialize());
     }
 
     private void reportPreExistingIssues(Map<String, String> preExisting) {

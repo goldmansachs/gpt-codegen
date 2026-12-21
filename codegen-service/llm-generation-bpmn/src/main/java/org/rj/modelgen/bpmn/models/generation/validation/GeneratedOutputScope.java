@@ -19,6 +19,7 @@ import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.OUTPUT_VAR_ATTR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.CommonTaskConstants.RESPONSE_VAR;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerConstants.EXIT_SCRIPT_INPUT;
+import static org.rj.modelgen.bpmn.generation.BpmnConstants.SubProcessConfigConstants.SUBPROCESS_ID;
 
 /**
  * Where generated node outputs can be read: only in the node directly after the producer and in its own exitScript.
@@ -28,7 +29,7 @@ import static org.rj.modelgen.bpmn.generation.BpmnConstants.ExecutionListenerCon
  */
 public final class GeneratedOutputScope {
 
-    public static final String OUTPUT_VARIABLE_PLACEHOLDER = "${outputVariable}";
+    private static final Pattern INPUT_PLACEHOLDER = Pattern.compile("\\$\\{(\\w+)}");
 
     /** Offers no generated outputs, e.g. for boundary event inputs, which reverse rendering never maps to outputs. */
     public static final GeneratedOutputScope NONE = new GeneratedOutputScope(Set.of());
@@ -38,6 +39,7 @@ public final class GeneratedOutputScope {
     private final Map<String, Map<String, String>> own = new HashMap<>();
     private final Map<String, String> ownVariables = new HashMap<>();
     private final Set<String> payloadRoots;
+    private BpmnIntermediateModel root;
 
     private GeneratedOutputScope(Set<String> payloadRoots) {
         this.payloadRoots = payloadRoots;
@@ -45,6 +47,7 @@ public final class GeneratedOutputScope {
 
     public static GeneratedOutputScope of(BpmnIntermediateModel model, BpmnComponentLibrary componentLibrary) {
         GeneratedOutputScope scope = new GeneratedOutputScope(payloadWriteRoots(model));
+        scope.root = model;
         if (componentLibrary == null) return scope;
         scope.index(model.getNodes(), componentLibrary);
         if (model.hasSubModels()) {
@@ -54,20 +57,62 @@ public final class GeneratedOutputScope {
     }
 
     private void index(List<ElementNode> nodes, BpmnComponentLibrary componentLibrary) {
+        final Map<String, ElementNode> nodesById = nodes.stream().filter(node -> node.getId() != null).collect(Collectors.toMap(ElementNode::getId, node -> node, (a, b) -> a));
         for (ElementNode node : nodes) {
-            Map<String, String> outputs = outputsOf(componentLibrary, node.getElementType(), node);
+            Map<String, String> outputs = outputsOf(componentLibrary, node.getElementType(), node.getInputs());
+            outputVariableOf(componentLibrary, node.getElementType(), node).ifPresent(variable -> {
+                outputs.putIfAbsent(variable, variable);
+                ownVariables.put(node.getId(), variable);
+            });
             if (!outputs.isEmpty()) own.put(node.getId(), outputs);
-            outputVariableOf(componentLibrary, node.getElementType(), node).ifPresent(variable -> ownVariables.put(node.getId(), variable));
-            for (ElementConnection connection : Optional.ofNullable(node.getConnectedTo()).orElseGet(List::of)) {
-                mergeDroppingConflicts(connection.getTargetNode(), outputs);
-            }
+            offer(componentLibrary, node.getElementType(), outputs, node.getConnectedTo(), nodesById);
             for (BoundaryEventAttachment event : Optional.ofNullable(node.getEvents()).orElseGet(List::of)) {
-                Map<String, String> eventOutputs = outputsOf(componentLibrary, event.getEventType(), null);
-                for (ElementConnection connection : Optional.ofNullable(event.getConnectedTo()).orElseGet(List::of)) {
-                    mergeDroppingConflicts(connection.getTargetNode(), eventOutputs);
-                }
+                offer(componentLibrary, event.getEventType(), outputsOf(componentLibrary, event.getEventType(), event.getInputs()), event.getConnectedTo(), nodesById);
             }
         }
+    }
+
+    // The next node is offered every output; a persistent output is offered to every node after that as well.
+    private void offer(BpmnComponentLibrary componentLibrary, String elementType, Map<String, String> outputs, Collection<ElementConnection> connections, Map<String, ElementNode> nodesById) {
+        final Collection<ElementConnection> targets = Optional.ofNullable(connections).orElseGet(List::of);
+        targets.forEach(connection -> mergeDroppingConflicts(connection.getTargetNode(), outputs));
+        final Set<String> persistentNames = componentLibrary.getComponentByName(elementType).map(BpmnComponent::getPersistentOutputNames).orElseGet(Set::of);
+        final Map<String, String> persistent = outputs.entrySet().stream().filter(entry -> persistentNames.contains(entry.getKey()))
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+        if (persistent.isEmpty()) return;
+        for (String nodeId : reachableFrom(targets, nodesById)) {
+            mergeDroppingConflicts(nodeId, persistent);
+            final ElementNode reached = nodesById.get(nodeId);
+            if (reached != null && reached.isSubprocessCallNode()) offerToBody(reached, persistent, new HashSet<>());
+        }
+    }
+
+    // A subprocess runs in the scope of its caller, so a persistent output is readable in every node of its body.
+    private void offerToBody(ElementNode callNode, Map<String, String> persistent, Set<String> visited) {
+        final String subProcessId = callNode.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).orElse(null);
+        if (subProcessId == null || !visited.add(subProcessId) || root == null || !root.hasSubModels()) return;
+        root.getSubModels().stream()
+                .filter(body -> body.getSubProcessConfig() != null && subProcessId.equals(body.getSubProcessConfig().getSubProcessId()))
+                .findFirst()
+                .ifPresent(body -> body.getNodes().forEach(node -> {
+                    mergeDroppingConflicts(node.getId(), persistent);
+                    if (node.isSubprocessCallNode()) offerToBody(node, persistent, visited);
+                }));
+    }
+
+    private static Set<String> reachableFrom(Collection<ElementConnection> starts, Map<String, ElementNode> nodesById) {
+        final Set<String> reached = new LinkedHashSet<>();
+        final Deque<String> pending = new ArrayDeque<>();
+        starts.forEach(connection -> pending.add(connection.getTargetNode()));
+        while (!pending.isEmpty()) {
+            final String nodeId = pending.poll();
+            final ElementNode node = nodesById.get(nodeId);
+            if (!reached.add(nodeId) || node == null) continue;
+            Optional.ofNullable(node.getConnectedTo()).orElseGet(List::of).forEach(connection -> pending.add(connection.getTargetNode()));
+            Optional.ofNullable(node.getEvents()).orElseGet(List::of).forEach(event ->
+                    Optional.ofNullable(event.getConnectedTo()).orElseGet(List::of).forEach(connection -> pending.add(connection.getTargetNode())));
+        }
+        return reached;
     }
 
     // Predecessors offering the same output name with different paths depend on which branch ran, so the name is dropped permanently rather than picking one.
@@ -84,15 +129,14 @@ public final class GeneratedOutputScope {
         });
     }
 
-    private static Map<String, String> outputsOf(BpmnComponentLibrary componentLibrary, String elementType, ElementNode producer) {
+    private static Map<String, String> outputsOf(BpmnComponentLibrary componentLibrary, String elementType, List<ElementNodeInput> producerInputs) {
         Map<String, String> outputs = new LinkedHashMap<>();
-        componentLibrary.getComponentByName(elementType).map(BpmnComponent::getGeneratedOutputs).ifPresent(declared -> {
-            for (BpmnComponent.Variable output : declared) {
+        componentLibrary.getComponentByName(elementType).ifPresent(component -> {
+            for (BpmnComponent.Variable output : Optional.ofNullable(component.getGeneratedOutputs()).orElseGet(List::of)) {
                 if (output.getResolveValue() == null || output.getResolveValue().startsWith("payload.")) continue;
-                outputs.put(output.getName(), resolveForProducer(output.getResolveValue(), producer));
+                outputs.put(output.getName(), resolveForProducer(output.getResolveValue(), producerInputs, component));
             }
         });
-        outputVariableOf(componentLibrary, elementType, producer).ifPresent(variable -> outputs.putIfAbsent(variable, variable));
         return outputs;
     }
 
@@ -108,14 +152,25 @@ public final class GeneratedOutputScope {
         return Optional.of(variable).filter(v -> v.matches("[A-Za-z_][A-Za-z0-9_]*"));
     }
 
-    /** Fills in the producing node's output variable, e.g. {@code ${outputVariable}.statusLine.statusCode}. */
-    public static String resolveForProducer(String resolveValue, ElementNode producer) {
-        if (!resolveValue.contains(OUTPUT_VARIABLE_PLACEHOLDER)) return resolveValue;
-        String outputVariable = producer == null ? RESPONSE_VAR : producer.findInput(OUTPUT_VAR_ATTR)
-                .map(ElementNodeInput::getValue)
-                .filter(v -> !v.isBlank())
-                .orElse(RESPONSE_VAR);
-        return resolveValue.replace(OUTPUT_VARIABLE_PLACEHOLDER, outputVariable);
+    /**
+     * Fills in the inputs of the producing node or event that the resolve value names, e.g. {@code ${outputVariable}.statusLine.statusCode}.
+     * An input the producer does not set takes the default of its component, and the output variable falls back to the response variable.
+     */
+    public static String resolveForProducer(String resolveValue, List<ElementNodeInput> producerInputs, BpmnComponent component) {
+        return INPUT_PLACEHOLDER.matcher(resolveValue).replaceAll(placeholder -> {
+            final String inputName = placeholder.group(1);
+            final String value = Optional.ofNullable(producerInputs).orElseGet(List::of).stream()
+                    .filter(input -> inputName.equals(input.getName())).map(ElementNodeInput::getValue).filter(v -> v != null && !v.isBlank()).findFirst()
+                    .orElseGet(() -> defaultOfInput(component, inputName));
+            return Matcher.quoteReplacement(value != null ? value : placeholder.group());
+        });
+    }
+
+    private static String defaultOfInput(BpmnComponent component, String inputName) {
+        final String libraryDefault = component == null ? null : Optional.ofNullable(component.getRequiredInputs()).orElseGet(List::of).stream()
+                .filter(input -> inputName.equals(input.getName())).map(BpmnComponent.InputVariable::getDefaultValue)
+                .filter(v -> v != null && !v.isBlank()).findFirst().orElse(null);
+        return libraryDefault != null || !OUTPUT_VAR_ATTR.equals(inputName) ? libraryDefault : RESPONSE_VAR;
     }
 
     /** Output name to executable path for the outputs an input of this node may read. */

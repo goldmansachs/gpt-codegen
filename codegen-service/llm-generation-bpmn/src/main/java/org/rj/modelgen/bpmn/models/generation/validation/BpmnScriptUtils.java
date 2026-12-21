@@ -92,16 +92,18 @@ public class BpmnScriptUtils {
         return path -> {
             if (componentLibrary != null) {
                 String root = PayloadPath.root(path);
-                List<BpmnComponent.Variable> matchingOutputs = componentLibrary.getComponents().stream()
+                List<Map.Entry<BpmnComponent, BpmnComponent.Variable>> matchingOutputs = componentLibrary.getComponents().stream()
                         .filter(component -> component.getGeneratedOutputs() != null)
-                        .flatMap(component -> component.getGeneratedOutputs().stream())
-                        .filter(output -> output.getName().equals(root) && output.getResolveValue() != null)
+                        .flatMap(component -> component.getGeneratedOutputs().stream()
+                                .filter(output -> output.getName().equals(root) && output.getResolveValue() != null)
+                                .map(output -> Map.entry(component, output)))
                         .toList();
                 if (!matchingOutputs.isEmpty()) {
-                    if (matchingOutputs.stream().map(BpmnComponent.Variable::getResolveValue).distinct().count() > 1) {
+                    if (matchingOutputs.stream().map(match -> match.getValue().getResolveValue()).distinct().count() > 1) {
                         LOG.warning(String.format("Variable '%s' is a generated output of multiple components. Using the first match for resolution.", root));
                     }
-                    return GeneratedOutputScope.resolveForProducer(matchingOutputs.get(0).getResolveValue(), null) + path.substring(root.length());
+                    final var first = matchingOutputs.get(0);
+                    return GeneratedOutputScope.resolveForProducer(first.getValue().getResolveValue(), null, first.getKey()) + path.substring(root.length());
                 }
             }
             return ReadResolver.PAYLOAD.resolve(path);

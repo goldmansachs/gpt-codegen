@@ -1217,6 +1217,26 @@
           "resolutionStrategy": "INFERRED"
         },
         {
+          "name": "errorCodeVariable",
+          "description": "Optional. Name of the process variable the code of the caught error is stored in; leave it unset to use errorCode. Later nodes read the caught code through the generated output errorCode, never through this name. The error to catch is set with errorRef.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "errorCode",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "errorMessageVariable",
+          "description": "Optional. Name of the process variable the message of the caught error is stored in; leave it unset to use errorMessage. Later nodes read the caught message through the generated output errorMessage, never through this name.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "errorMessage",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
           "name": "entryScript",
           "description": "Groovy script that the process engine runs automatically the instant execution arrives at this element, before the element's own work begins. Use it for things like logging, variable initialization, or side effects that must happen right as this step starts. It can be used interchangeably with a standalone scriptTask - prefer a scriptTask for larger, more substantial logic, and reserve entryScript/exitScript for smaller work tied directly to this element.",
           "type": "string",
@@ -1241,14 +1261,16 @@
           "description": "The error code of the caught error",
           "type": "string",
           "keyValue": true,
-          "resolveValue": "errorCode"
+          "persistent": true,
+          "resolveValue": "${errorCodeVariable}"
         },
         {
           "name": "errorMessage",
           "description": "The error message of the caught error",
           "type": "string",
           "keyValue": true,
-          "resolveValue": "errorMessage"
+          "persistent": true,
+          "resolveValue": "${errorMessageVariable}"
         }
       ]
     },
@@ -1885,6 +1907,26 @@
           "defaultValue": "",
           "allowedInputSourceTypes": ["CONSTANT"],
           "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "errorCodeVariable",
+          "description": "Optional. Name of the process variable the code of the caught error is stored in; leave it unset to use errorCode. Later nodes read the caught code through the generated output errorCode, never through this name. The error to catch is set with errorRef.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "errorCode",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
+        },
+        {
+          "name": "errorMessageVariable",
+          "description": "Optional. Name of the process variable the message of the caught error is stored in; leave it unset to use errorMessage. Later nodes read the caught message through the generated output errorMessage, never through this name.",
+          "type": "string",
+          "mandatory": false,
+          "keyValue": false,
+          "defaultValue": "errorMessage",
+          "allowedInputSourceTypes": ["CONSTANT"],
+          "resolutionStrategy": "INFERRED"
         }
       ],
       "generatedOutputs": [
@@ -1893,14 +1935,16 @@
           "description": "The error code of the caught error",
           "type": "string",
           "keyValue": true,
-          "resolveValue": "errorCode"
+          "persistent": true,
+          "resolveValue": "${errorCodeVariable}"
         },
         {
           "name": "errorMessage",
           "description": "The error message of the caught error",
           "type": "string",
           "keyValue": true,
-          "resolveValue": "errorMessage"
+          "persistent": true,
+          "resolveValue": "${errorMessageVariable}"
         }
       ]
     },

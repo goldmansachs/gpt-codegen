@@ -1,4 +1,5 @@
 <#assign isCopilotMode = serializedReverseRender?? && serializedReverseRender?trim?has_content>
+<#assign startingPayloadKnown = STARTING_PAYLOAD_VARIABLES??>
 You are designing a business process model following the BPMN 2.0 standard.
 <#if isCopilotMode>
 A detail-level BPMN model has already been generated and will be updated separately in a later stage. This stage is ONLY about determining the starting payload variables. Do NOT make any changes to the model itself.
@@ -8,11 +9,11 @@ The following existing detail-level model is provided for reference only:
 ${serializedReverseRender}
 ```
 
-<#if STARTING_PAYLOAD_VARIABLES?? && STARTING_PAYLOAD_VARIABLES?trim?has_content>
+<#if startingPayloadKnown>
 The following starting payload was previously generated for this model:
 
 ```
-${STARTING_PAYLOAD_VARIABLES}
+<#if STARTING_PAYLOAD_VARIABLES?trim?has_content>${STARTING_PAYLOAD_VARIABLES}<#else>(no variables: the process reads nothing when it starts)</#if>
 ```
 </#if>
 
@@ -21,8 +22,12 @@ The user has requested the following changes:
 ${request}
 ```
 IMPORTANT: This stage is ONLY responsible for generating the starting payload variables. Do NOT attempt to update the detail-level model - that will happen in a separate stage.
+<#if startingPayloadKnown>
 If the user's change request explicitly refers to adding, removing, renaming, or changing the type of starting payload variables, update the starting payload accordingly.
 If the user's change request does NOT mention starting payload variables, return the existing starting payload exactly as shown above without any modifications. Do NOT add or remove variables based on your own analysis of the model.
+<#else>
+No starting payload is known for this model yet. Determine the starting payload variables of the existing detail-level model above, using the rules below, and take the requested changes into account if they add or change what the process reads when it starts.
+</#if>
 <#else>
 We will generate the model in two stages:
 1. Build a HIGH-LEVEL model by connecting together appropriate BPMN 2.0 elements

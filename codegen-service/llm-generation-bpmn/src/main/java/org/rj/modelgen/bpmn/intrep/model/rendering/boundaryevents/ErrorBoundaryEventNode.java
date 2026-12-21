@@ -7,12 +7,15 @@ import org.camunda.bpm.model.bpmn.instance.ErrorEventDefinition;
 import org.camunda.bpm.model.bpmn.instance.EventDefinition;
 import org.rj.modelgen.bpmn.intrep.model.BoundaryEventAttachment;
 import org.rj.modelgen.bpmn.intrep.model.ElementNodeInput;
+import org.rj.modelgen.bpmn.intrep.model.NodeOrigin;
 
 import java.util.List;
 import java.util.function.Function;
 
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.NodeTypes.ERROR_BOUNDARY_EVENT;
 import static org.rj.modelgen.bpmn.generation.BpmnConstants.EventConstants.*;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.addCaughtErrorVariableInputs;
+import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.applyCaughtErrorVariables;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.errorCodeOf;
 import static org.rj.modelgen.bpmn.intrep.model.common.BpmnDefinitionElementResolver.resolveOrCreateError;
 
@@ -44,6 +47,7 @@ public class ErrorBoundaryEventNode extends AbstractBoundaryEventNode {
             });
         }
 
+        applyCaughtErrorVariables(errorEventDefinition, findInput(ERROR_CODE_VARIABLE), findInput(ERROR_MESSAGE_VARIABLE), getOrigin() == NodeOrigin.EXISTING);
         boundaryEvent.addChildElement(errorEventDefinition);
     }
 
@@ -52,14 +56,12 @@ public class ErrorBoundaryEventNode extends AbstractBoundaryEventNode {
                                                        BpmnModelInstance modelInstance,
                                                        Function<String, org.camunda.bpm.model.bpmn.instance.Error> errorResolver) {
         String errorCode = event.findInput(ERROR_REF).map(ElementNodeInput::getValue).orElse(null);
+        var errorDef = modelInstance.newInstance(ErrorEventDefinition.class);
         if (errorCode != null && !errorCode.isBlank()) {
-            org.camunda.bpm.model.bpmn.instance.Error error = errorResolver.apply(errorCode);
-            var errorDef = modelInstance.newInstance(ErrorEventDefinition.class);
-            errorDef.setError(error);
-            boundaryEvent.addChildElement(errorDef);
-        } else {
-            boundaryEvent.addChildElement(modelInstance.newInstance(ErrorEventDefinition.class));
+            errorDef.setError(errorResolver.apply(errorCode));
         }
+        applyCaughtErrorVariables(errorDef, event.findInput(ERROR_CODE_VARIABLE), event.findInput(ERROR_MESSAGE_VARIABLE), event.getOrigin() == NodeOrigin.EXISTING);
+        boundaryEvent.addChildElement(errorDef);
     }
 
     public static void extractEventInputs(BoundaryEvent boundaryEvent, List<ElementNodeInput> inputs) {
@@ -69,6 +71,7 @@ public class ErrorBoundaryEventNode extends AbstractBoundaryEventNode {
                 if (errorCode != null) {
                     inputs.add(ElementNodeInput.createInputFromAttribute(ERROR_REF, errorCode, true));
                 }
+                addCaughtErrorVariableInputs(errorDefinition, inputs);
             }
         }
     }

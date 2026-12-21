@@ -214,6 +214,8 @@ public class BpmnConstants {
         public static final String ERROR_REF = "errorRef";
         public static final String ERROR_CODE = "errorCode";
         public static final String ERROR_MESSAGE = "errorMessage";
+        public static final String ERROR_CODE_VARIABLE = "errorCodeVariable";
+        public static final String ERROR_MESSAGE_VARIABLE = "errorMessageVariable";
         public static final String ERROR_PREFIX = "Error_";
         public static final String TIMER_DURATION = "timeDuration";
         public static final String TIMER_DATE = "timeDate";

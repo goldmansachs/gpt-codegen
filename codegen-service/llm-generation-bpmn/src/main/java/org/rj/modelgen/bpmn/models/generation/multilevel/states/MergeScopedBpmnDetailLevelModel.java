@@ -230,6 +230,10 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
             }
         }
 
+        if (Boolean.TRUE.equals(getPayload().get(MultiLevelModelStandardPayloadData.MergedModelValidation))) {
+            keepTheStructureOfTheMergedModel(mergedNodes, originalNodes, scopeLabel);
+        }
+
         if (!removeIds.isEmpty()) {
             int danglingRemoved = sanitizeConnections(mergedNodes, removeIds);
             if (danglingRemoved > 0) {
@@ -240,6 +244,30 @@ public class MergeScopedBpmnDetailLevelModel extends ModelInterfaceState impleme
         removeUnreachableRestoredNodes(mergedNodes, restoredIds, processedIds);
 
         return mergedNodes;
+    }
+
+    // The retry of a merged model fixes the variables the subproblems disagree on; the structure was validated when each subproblem was generated, so it is not the retry's to change.
+    private static void keepTheStructureOfTheMergedModel(List<ElementNode> mergedNodes, List<ElementNode> originalNodes, String scopeLabel) {
+        final Map<String, ElementNode> originalsById = originalNodes.stream()
+                .filter(node -> node.getId() != null)
+                .collect(Collectors.toMap(ElementNode::getId, Function.identity(), (a, b) -> a));
+        mergedNodes.removeIf(node -> {
+            final ElementNode original = originalsById.get(node.getId());
+            if (original == null) {
+                LOG.warn("Node '{}' added to {} by the retry of the merged model is left out", node.getId(), scopeLabel);
+                return true;
+            }
+            if (original != node) restoreConnections(node, original);
+            return false;
+        });
+    }
+
+    private static void restoreConnections(ElementNode node, ElementNode original) {
+        node.setConnectedTo(original.getConnectedTo() == null ? List.of() : new ArrayList<>(original.getConnectedTo()));
+        if (node.getEvents() == null || original.getEvents() == null) return;
+        node.getEvents().forEach(event -> original.getEvents().stream()
+                .filter(originalEvent -> Objects.equals(originalEvent.getId(), event.getId())).findFirst()
+                .ifPresent(originalEvent -> event.setConnectedTo(originalEvent.getConnectedTo() == null ? List.of() : new ArrayList<>(originalEvent.getConnectedTo()))));
     }
 
     // The LLM can implicitly replace an affected node under a new id without listing it in removeNodeIds; a restored

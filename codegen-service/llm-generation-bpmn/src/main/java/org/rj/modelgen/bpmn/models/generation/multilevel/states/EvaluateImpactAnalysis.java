@@ -68,14 +68,17 @@ public class EvaluateImpactAnalysis extends ModelInterfaceState implements Commo
             return outboundSignal(BpmnGenerationSignals.InitialGenerationRequired, "Initial-generation request detected - continuing with preprocessing pipeline").mono();
         }
 
+        final boolean startingPayloadUnknown = getPayload().get(MultiLevelModelStandardPayloadData.ProcessVariables) == null;
+
         // Copilot mode: structural changes only - bypass the payload-generation LLM call entirely
-        if (noPayloadChange) {
+        if (noPayloadChange && !startingPayloadUnknown) {
             LOG.info("Copilot impact analysis: structural changes only (affected={}, addNodes={}, remove={}); skipping payload generation", impact.getAffectedNodeIds(), impact.isAddNodes(), impact.getRemoveNodeIds());
             return outboundSignal(StandardSignals.SKIPPED, "Skipping payload generation - no payload change required").mono();
         }
 
         // Payload change required - run the full pipeline.
-        LOG.info("Copilot impact analysis: payload changes required (affected={}, addNodes={}, remove={}); continuing with full generation", impact.getAffectedNodeIds(), impact.isAddNodes(), impact.getRemoveNodeIds());
+        LOG.info("Copilot impact analysis: {} (affected={}, addNodes={}, remove={}); continuing with full generation",
+                noPayloadChange ? "starting payload unknown" : "payload changes required", impact.getAffectedNodeIds(), impact.isAddNodes(), impact.getRemoveNodeIds());
         return outboundSignal(getSuccessSignalId()).mono();
     }
 

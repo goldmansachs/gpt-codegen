@@ -51,11 +51,13 @@ public class ValidateBpmnModel {
 
     private static final List<String> NODES_TO_IGNORE = List.of(PROCESS_CONFIG, SUBPROCESS);
 
-    private BpmnIntermediateModel model;
     private BpmnGlobalVariableLibrary globalVariableLibrary;
     private BpmnComponentLibrary componentLibrary;
     private List<IntermediateModelValidationError> invalidMessages;
     private RenderBaseline baseline = RenderBaseline.none();
+    private BpmnIntermediateModel rootModel;
+
+    private record LevelContext(BpmnIntermediateModel model, Set<PayloadVariable> startingPayload, boolean isSubprocessDL) { }
     private final GroovyShell shell = new GroovyShell(SafeGroovyCompiler.configuration());
 
     public ValidateBpmnModel(BpmnComponentLibrary componentLibrary, BpmnGlobalVariableLibrary globalVariableLibrary) {
@@ -78,7 +80,7 @@ public class ValidateBpmnModel {
     }
 
     public List<IntermediateModelValidationError> validate(BpmnIntermediateModel model, Set<PayloadVariable> startingPayload, boolean isSubprocessDL) {
-        this.model = model;
+        this.rootModel = model;
         invalidMessages = new ArrayList<>();
 
         if (isSubprocessDL) {
@@ -87,47 +89,92 @@ public class ValidateBpmnModel {
             validateProcessStructure(model);
         }
 
-        for (ElementNode node : model.getNodes()) {
-            validateNodeNames(node);
-            validateRequiredInputs(node);
-            validateNodeConnections(node);
-            validateNodeConnectionsRules(node);
-            validateBoundaryEvents(node);
-            validateCallActivityMappings(node);
-        }
-        identifyOrphanedNodes();
+        if (hasDuplicateNodeIds(model)) return invalidMessages;
+
+        validateNodes(model);
+        if (model.hasSubModels()) model.getSubModels().forEach(this::validateNodes);
 
         // Code validation requires traversing a valid graph in execution order so execute it after successful graph structure validation
         if (invalidMessages.isEmpty()) {
-            Map<String, List<ElementNode>> predecessors = new HashMap<>(); // Key: node ID, Value: list of immediate predecessor nodes
-            Map<String, Set<PayloadVariable>> inVars = new HashMap<>(); // Key: node ID, Value: set of entry variables available to the node before it executes
-            Map<String, Set<PayloadVariable>> outVars = new HashMap<>(); // Key: node ID, Value: set of exit variables available after the node executes
-
-            for (ElementNode node : model.getNodes()) {
-                inVars.put(node.getId(), new HashSet<>());
-                outVars.put(node.getId(), new HashSet<>());
-
-                // Compute predecessors
-                predecessors.putIfAbsent(node.getId(), new ArrayList<>());
-                List<ElementConnection> outgoingConnections = node.getConnectedTo() == null ? new ArrayList<>() : node.getConnectedTo().stream().toList();
-                for (ElementConnection connection : outgoingConnections) {
-                    model.getNodes().stream()
-                            .filter(n -> n.getId().equals(connection.getTargetNode()))
-                            .findFirst()
-                            .ifPresent(targetNode ->
-                                    predecessors.computeIfAbsent(targetNode.getId(), k -> new ArrayList<>()).add(node));
-                }
-
-            }
-            traverseGraphAndValidateInputs(predecessors, inVars, outVars, startingPayload);
+            analyseDataFlow(new LevelContext(model, startingPayload, isSubprocessDL), new HashSet<>());
         }
 
-        return invalidMessages;
+        // a subprocess is checked from its node and as a part of the main model, and one that several call nodes invoke is walked once per call node
+        final Set<String> seen = new HashSet<>();
+        return invalidMessages.stream().filter(error -> seen.add(error.getLocation() + "|" + error.getError())).toList();
+    }
+
+    private void analyseDataFlow(LevelContext level, Set<String> subprocessesBeingWalked) {
+        final BpmnIntermediateModel model = level.model();
+        Map<String, List<ElementNode>> predecessors = new HashMap<>(); // Key: node ID, Value: list of immediate predecessor nodes
+        Map<String, Set<PayloadVariable>> inVars = new HashMap<>(); // Key: node ID, Value: set of entry variables available to the node before it executes
+        Map<String, Set<PayloadVariable>> outVars = new HashMap<>(); // Key: node ID, Value: set of exit variables available after the node executes
+
+        for (ElementNode node : model.getNodes()) {
+            inVars.put(node.getId(), new HashSet<>());
+            outVars.put(node.getId(), new HashSet<>());
+
+            // Compute predecessors
+            predecessors.putIfAbsent(node.getId(), new ArrayList<>());
+            List<ElementConnection> outgoingConnections = node.getConnectedTo() == null ? new ArrayList<>() : new ArrayList<>(node.getConnectedTo());
+            // a boundary event leaves the activity it is attached to, so what runs after it has seen what the activity saw
+            if (node.getEvents() != null) {
+                node.getEvents().stream().filter(event -> event.getConnectedTo() != null).forEach(event -> outgoingConnections.addAll(event.getConnectedTo()));
+            }
+            for (ElementConnection connection : outgoingConnections) {
+                model.getNodes().stream()
+                        .filter(n -> n.getId().equals(connection.getTargetNode()))
+                        .findFirst()
+                        .ifPresent(targetNode ->
+                                predecessors.computeIfAbsent(targetNode.getId(), k -> new ArrayList<>()).add(node));
+            }
+        }
+        traverseGraphAndValidateInputs(level, predecessors, inVars, outVars, subprocessesBeingWalked);
+    }
+
+    private static boolean isStartOrEndEvent(ElementNode node) {
+        return isStartEventType(node.getElementType()) || isEndEventType(node.getElementType());
+    }
+
+    private boolean hasDuplicateNodeIds(BpmnIntermediateModel root) {
+        final int reportedBefore = invalidMessages.size();
+        final Map<String, List<String>> levelsById = new LinkedHashMap<>();
+        collectNodeLevels(root, "the main process", levelsById);
+        levelsById.forEach((id, levels) -> {
+            if (levels.size() < 2) return;
+            final String where = levels.stream().distinct().count() == 1 ? levels.get(0) + " twice" : String.join(" and ", levels.stream().distinct().toList());
+            invalidMessages.add(new IntermediateModelValidationError(String.format(
+                    "Node id '%s' is used by more than one node (in %s). Node ids must be unique across the whole model: give all but one of them a new id and update the connections that point to it.", id, where), id));
+        });
+        return invalidMessages.size() > reportedBefore;
+    }
+
+    private static void collectNodeLevels(BpmnIntermediateModel level, String label, Map<String, List<String>> levelsById) {
+        level.getNodes().stream().map(ElementNode::getId).filter(id -> id != null && !id.isBlank())
+                .forEach(id -> levelsById.computeIfAbsent(id, key -> new ArrayList<>()).add(label));
+        if (level.hasSubModels()) {
+            level.getSubModels().forEach(body -> collectNodeLevels(body, "subprocess '" + resolveSubModelLabel(body.getSubProcessConfig()) + "'", levelsById));
+        }
+    }
+
+    private void validateNodes(BpmnIntermediateModel model) {
+        for (ElementNode node : model.getNodes()) {
+            validateNodeNames(node);
+            validateRequiredInputs(node);
+            validateNodeConnections(model, node);
+            validateNodeConnectionsRules(model, node);
+            validateBoundaryEvents(model, node);
+            validateCallActivityMappings(node);
+        }
+        identifyOrphanedNodes(model);
     }
 
     private void validateNodeNames(ElementNode node) {
-        if (StringUtils.isBlank(node.getName())) {
-            invalidMessages.add(new IntermediateModelValidationError("Node name cannot be null or blank", FULL_PROCESS));
+        if (StringUtils.isBlank(node.getName()) && !isStartOrEndEvent(node)) {
+            // Scoped to the node when it has an id: an error against the full process makes the retry regenerate the whole model
+            invalidMessages.add(StringUtils.isBlank(node.getId())
+                    ? new IntermediateModelValidationError("Node name cannot be null or blank", FULL_PROCESS)
+                    : new IntermediateModelValidationError(String.format("Node '%s' has no name. Every node needs a descriptive name.", node.getId()), node.getId()));
         }
         if (StringUtils.isBlank(node.getId())) {
             invalidMessages.add(new IntermediateModelValidationError("Node id cannot be null or blank", FULL_PROCESS));
@@ -283,7 +330,7 @@ public class ValidateBpmnModel {
         }
     }
 
-    private void validateNodeConnections(ElementNode node) {
+    private void validateNodeConnections(BpmnIntermediateModel model, ElementNode node) {
         if (node.getConnectedTo() != null) {
             node.getConnectedTo().forEach(connection -> {
                 if (StringUtils.isBlank(connection.getTargetNode())) {
@@ -295,7 +342,7 @@ public class ValidateBpmnModel {
         }
     }
 
-    private void validateBoundaryEvents(ElementNode node) {
+    private void validateBoundaryEvents(BpmnIntermediateModel model, ElementNode node) {
         var events = node.getEvents();
         if (events == null || events.isEmpty()) return;
 
@@ -340,7 +387,7 @@ public class ValidateBpmnModel {
     }
 
 
-    private Set<String> collectBoundaryEventTargets() {
+    private Set<String> collectBoundaryEventTargets(BpmnIntermediateModel model) {
         return model.getNodes().stream()
                 .filter(n -> n.getEvents() != null)
                 .flatMap(n -> n.getEvents().stream())
@@ -350,12 +397,12 @@ public class ValidateBpmnModel {
                 .collect(Collectors.toSet());
     }
 
-    private void identifyOrphanedNodes() {
+    private void identifyOrphanedNodes(BpmnIntermediateModel model) {
         // Identify number of roots but ignore processConfig node
         List<String> roots = identifyNumberOfRoots(model, node -> !NODES_TO_IGNORE.contains(node.getElementType()));
 
         // Nodes that are targets of boundary events are not true roots — they have implicit incoming connections
-        Set<String> boundaryTargets = collectBoundaryEventTargets();
+        Set<String> boundaryTargets = collectBoundaryEventTargets(model);
         roots = roots.stream().filter(r -> !boundaryTargets.contains(r)).toList();
 
         boolean hasFlowNodes = model.getNodes().stream().anyMatch(node -> !NODES_TO_IGNORE.contains(node.getElementType()));
@@ -511,7 +558,7 @@ public class ValidateBpmnModel {
         return !numPart.isEmpty() && numPart.chars().allMatch(Character::isDigit);
     }
 
-    private void validateNodeConnectionsRules(ElementNode node) {
+    private void validateNodeConnectionsRules(BpmnIntermediateModel model, ElementNode node) {
         if (StringUtils.isBlank(node.getElementType())) return;
 
         var incomingConnections = model.getNodes().stream()
@@ -625,7 +672,7 @@ public class ValidateBpmnModel {
         }
     }
 
-    private void validateExpressionInput(ElementNode node, ElementNodeInput input, String inputPath, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private void validateExpressionInput(ElementNode node, ElementNodeInput input, String inputPath, LevelContext level, Set<PayloadVariable> nodePayload) {
         String expression = input.getValue().strip();
 
         // Do not allow variable writes in constant inputs
@@ -635,7 +682,7 @@ public class ValidateBpmnModel {
                     inputPath, node.getId(), String.join(", ", writtenVariables.stream().map(PayloadVariable::getName).toList())), node.getId()));
         }
 
-        validateVariableReads(node, input, inputPath, startingPayload, nodePayload);
+        validateVariableReads(node, input, inputPath, level, nodePayload);
         validateGlobalVariableReads(node, input, inputPath);
         expression = resolveExpression(expression, input.getName(), globalVariableLibrary, ReadResolver.PAYLOAD);
         validateExpression(node, inputPath, expression);
@@ -686,12 +733,12 @@ public class ValidateBpmnModel {
                 expr instanceof ConstantExpression;
     }
 
-    private void validateScriptInput(ElementNode node, ElementNodeInput input, String inputPath, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private void validateScriptInput(ElementNode node, ElementNodeInput input, String inputPath, LevelContext level, Set<PayloadVariable> nodePayload) {
         String script = input.getValue();
 
         script = replaceNewLines(script);
 
-        boolean isScriptValid = validateVariableReads(node, input, inputPath, startingPayload, nodePayload) && validateGlobalVariableReads(node, input, inputPath);
+        boolean isScriptValid = validateVariableReads(node, input, inputPath, level, nodePayload) && validateGlobalVariableReads(node, input, inputPath);
         script = resolveScript(script, globalVariableLibrary, scriptReadResolver(node, input), null);
 
         // Replace throw(...) but don't use valid Groovy exception syntax as it would throw actual exception during evaluation
@@ -700,7 +747,12 @@ public class ValidateBpmnModel {
         // Groovy script validation will fail if there are variable read errors so only proceed if there are no such errors
         if (isScriptValid) {
             String globalVarInitScript = buildGlobalVarsInitScript();
-            script = globalVarInitScript + buildDummyPayload(node, input, startingPayload, nodePayload) + script;
+            // what a subprocess generated alone reads from the payload is not known, so running its script on dummy data would say nothing: only its syntax is checked
+            if (level.isSubprocessDL()) {
+                parseGroovyScript(node, inputPath, globalVarInitScript + script);
+                return;
+            }
+            script = globalVarInitScript + buildDummyPayload(node, input, level.startingPayload(), nodePayload) + script;
 
             if (parseGroovyScript(node, inputPath, script)) {
                 validateGroovyScript(node, inputPath, script);
@@ -708,13 +760,17 @@ public class ValidateBpmnModel {
         }
     }
 
-    private boolean validateVariableReads(ElementNode node, ElementNodeInput input, String inputPath, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private boolean validateVariableReads(ElementNode node, ElementNodeInput input, String inputPath, LevelContext level, Set<PayloadVariable> nodePayload) {
+        final Set<PayloadVariable> startingPayload = level.startingPayload();
         boolean isInputValid = true;
         for (VariableReference reference : retrieveReadReferences(input.getValue())) {
             String variableName = reference.path();
 
+            final boolean readsOwnOutput = readsOwnOutputVariable(node, input, reference);
+            if (level.isSubprocessDL()) continue;
+
             if (reference.sourceNodeId() != null) {
-                String sourceError = validateSourceNode(node, reference);
+                String sourceError = validateSourceNode(level.model(), node, reference);
                 if (sourceError == null) continue;
                 invalidMessages.add(new IntermediateModelValidationError(String.format(
                         "Input '%s' in node '%s' reads variable '%s' from node '%s', but %s. Name the correct node that sets the variable.",
@@ -723,7 +779,7 @@ public class ValidateBpmnModel {
                 continue;
             }
 
-            boolean available = isAvailable(reference, nodePayload) || isAvailable(reference, startingPayload) || readsOwnOutputVariable(node, input, reference);
+            boolean available = isAvailable(reference, nodePayload) || isAvailable(reference, startingPayload) || readsOwnOutput || componentLibrary.isPersistentVariable(reference.root());
             if (!available) {
                 invalidMessages.add(new IntermediateModelValidationError(String.format(
                         "Input '%s' in node '%s' reads variable '%s' which is not available at this point in the process. " +
@@ -758,17 +814,43 @@ public class ValidateBpmnModel {
     }
 
     /** Null if the node given as the source of a read exists upstream and writes the variable. */
-    private String validateSourceNode(ElementNode reader, VariableReference reference) {
+    private String validateSourceNode(BpmnIntermediateModel model, ElementNode reader, VariableReference reference) {
         var source = model.getAllNodesRecursive().filter(n -> reference.sourceNodeId().equals(n.getId())).findFirst();
-        if (source.isEmpty()) return "that node does not exist";
+        if (source.isEmpty()) {
+            return callNodeOfSubprocess(model, reference.sourceNodeId())
+                    .map(callNodeId -> String.format("'%s' is a subprocess id, not a node. Name the node that calls it instead ('%s') or the node inside the subprocess that sets the variable", reference.sourceNodeId(), callNodeId))
+                    .orElse("that node does not exist");
+        }
         if (!ancestorsOf(model, reader.getId()).contains(source.get().getId()) && !reader.getId().equals(source.get().getId())) {
             return "that node does not run before it";
         }
         Set<String> writtenRoots = new HashSet<>();
         Set<PayloadVariable> written = new HashSet<>();
         if (source.get().getInputs() != null) source.get().getInputs().forEach(i -> extractWrittenVariables(i, written));
+        written.addAll(writtenBySubprocess(source.get()));
         written.forEach(v -> writtenRoots.add(PayloadPath.root(v.getName())));
-        return writtenRoots.contains(reference.root()) || writesRootInPlace(source.get(), reference.root()) ? null : "that node does not set it";
+        if (writtenRoots.contains(reference.root()) || writesRootInPlace(source.get(), reference.root())) return null;
+        return "that node does not set it";
+    }
+
+    private Set<PayloadVariable> writtenBySubprocess(ElementNode callNode) {
+        final Set<PayloadVariable> written = new HashSet<>();
+        if (!callNode.isSubprocessCallNode() || !rootModel.hasSubModels()) return written;
+        final String subProcessId = callNode.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).orElse(null);
+        rootModel.getSubModels().stream()
+                .filter(sub -> sub.getSubProcessConfig() != null && Objects.equals(sub.getSubProcessConfig().getSubProcessId(), subProcessId))
+                .flatMap(BpmnIntermediateModel::getAllNodesRecursive)
+                .filter(n -> n.getInputs() != null)
+                .forEach(n -> n.getInputs().forEach(i -> extractWrittenVariables(i, written)));
+        return written;
+    }
+
+    private Optional<String> callNodeOfSubprocess(BpmnIntermediateModel model, String subProcessId) {
+        return model.getNodes().stream()
+                .filter(ElementNode::isSubprocessCallNode)
+                .filter(n -> n.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).filter(subProcessId::equals).isPresent())
+                .map(ElementNode::getId)
+                .findFirst();
     }
 
     /** In-place updates (e.g. getVariable('m').put(k, v)) also count as setting the variable. */
@@ -886,13 +968,24 @@ public class ValidateBpmnModel {
         return isScriptValid;
     }
 
+    // What every node can read has to exist in the dummy payload the scripts run on too
+    private List<PayloadVariable> persistentOutputVariables() {
+        return componentLibrary.getComponents().stream()
+                .flatMap(component -> Stream.ofNullable(component.getGeneratedOutputs()).flatMap(Collection::stream))
+                .filter(output -> output.isPersistent() || output.readsFieldOfVariable())
+                .map(output -> new PayloadVariable(output.readsFieldOfVariable() ? output.getResolveValue() : output.getName(), output.getType().toString()))
+                .toList();
+    }
+
     private String buildDummyPayload(ElementNode node, ElementNodeInput input, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
         StringBuilder fullScript = new StringBuilder("def payload = [:];\n");
         // Accumulate variables from the starting payload with current payload
         // Sort by depth to ensure parent objects are created before child properties
-        List<PayloadVariable> sortedPayloadVariables = Stream.concat(
+        List<PayloadVariable> sortedPayloadVariables = Stream.of(
                         Stream.ofNullable(startingPayload).flatMap(Collection::stream),
-                        Stream.ofNullable(nodePayload).flatMap(Collection::stream))
+                        Stream.ofNullable(nodePayload).flatMap(Collection::stream),
+                        persistentOutputVariables().stream())
+                .flatMap(variables -> variables)
                 .map(ValidateBpmnModel::withoutSubscripts)
                 .sorted(Comparator.comparingInt(var -> var.getName().split("\\.").length))
                 .toList();
@@ -1028,10 +1121,14 @@ public class ValidateBpmnModel {
     }
 
     // Data flow analysis
-    private void traverseGraphAndValidateInputs(Map<String, List<ElementNode>> predecessors,
+    private void traverseGraphAndValidateInputs(LevelContext level,
+                                                Map<String, List<ElementNode>> predecessors,
                                                 Map<String, Set<PayloadVariable>> inVars,
                                                 Map<String, Set<PayloadVariable>> outVars,
-                                                Set<PayloadVariable> startingPayload) {
+                                                Set<String> subprocessesBeingWalked) {
+        final BpmnIntermediateModel model = level.model();
+        final Set<PayloadVariable> startingPayload = level.startingPayload();
+        final boolean isSubprocessDL = level.isSubprocessDL();
 
         List<String> roots = identifyNumberOfRoots(model, node -> !NODES_TO_IGNORE.contains(node.getElementType())); // Ignore processConfig node
 
@@ -1075,6 +1172,8 @@ public class ValidateBpmnModel {
                         extractWrittenVariables(input, newOutVars);
                     }
                 }
+                // an inline subprocess runs in the scope of the process, so what it writes is there once its call node completes
+                newOutVars.addAll(writtenBySubprocess(node));
 
                 // Check if anything changed
                 if (!newInVars.equals(inVars.get(node.getId())) || !newOutVars.equals(outVars.get(node.getId()))) {
@@ -1090,6 +1189,7 @@ public class ValidateBpmnModel {
             throw new RuntimeException("Bpmn model validation failed: Data flow analysis did not converge within the maximum number of iterations.");
         }
 
+        final Map<String, Set<PayloadVariable>> entryOfCallNodes = new LinkedHashMap<>();
         for (ElementNode node : model.getNodes()) {
             if (node.getInputs() != null) {
                 var nodePayload = inVars.get(node.getId());
@@ -1107,16 +1207,47 @@ public class ValidateBpmnModel {
                         extractWrittenVariables(otherInput, otherInputWrites);
                     }
                 }
+                if (node.getIterationConfig() != null && StringUtils.isNotBlank(node.getIterationConfig().getItemInList())) {
+                    // the element of the iterated collection is a variable of each instance of the node
+                    nodePayload = new HashSet<>(Stream.ofNullable(nodePayload).flatMap(Collection::stream).toList());
+                    nodePayload.add(new PayloadVariable(node.getIterationConfig().getItemInList(), "object"));
+                }
+                if (node.isSubprocessCallNode()) {
+                    entryOfCallNodes.put(node.getId(), new HashSet<>(Stream.ofNullable(nodePayload).flatMap(Collection::stream).toList()));
+                }
                 var nodePayloadWithOwnOutputs = new HashSet<>(Stream.ofNullable(nodePayload).flatMap(Collection::stream).toList());
                 nodePayloadWithOwnOutputs.addAll(otherInputWrites);
+                nodePayloadWithOwnOutputs.addAll(writtenBySubprocess(node));
                 nodePayloadWithOwnOutputs.addAll(generatedOutputsByElementType.getOrDefault(node.getElementType(), Set.of()));
 
                 String inputPath = "";
                 for (ElementNodeInput input : node.getInputs()) {
                     boolean isExitScript = EXIT_SCRIPT_INPUT.equals(input.getName());
-                    validateInput(node, input, inputPath, startingPayload, isExitScript ? nodePayloadWithOwnOutputs : nodePayload);
+                    validateInput(node, input, inputPath, level, isExitScript ? nodePayloadWithOwnOutputs : nodePayload);
                 }
             }
+        }
+
+        if (!isSubprocessDL) {
+            entryOfCallNodes.forEach((callNodeId, entry) -> model.getNodeById(callNodeId).ifPresent(callNode -> {
+                final Set<PayloadVariable> entryWithStartingPayload = new HashSet<>(entry);
+                if (startingPayload != null) entryWithStartingPayload.addAll(startingPayload);
+                validateSubprocessBody(callNode, entryWithStartingPayload, isSubprocessDL, subprocessesBeingWalked);
+            }));
+        }
+    }
+
+    private void validateSubprocessBody(ElementNode callNode, Set<PayloadVariable> entryVariables, boolean isSubprocessDL, Set<String> subprocessesBeingWalked) {
+        final String subProcessId = callNode.findInput(SUBPROCESS_ID).map(ElementNodeInput::getValue).orElse(null);
+        if (subProcessId == null || !subprocessesBeingWalked.add(subProcessId)) return;
+        try {
+            if (!rootModel.hasSubModels()) return;
+            rootModel.getSubModels().stream()
+                    .filter(sub -> sub.getSubProcessConfig() != null && subProcessId.equals(sub.getSubProcessConfig().getSubProcessId()))
+                    .findFirst()
+                    .ifPresent(body -> analyseDataFlow(new LevelContext(body, entryVariables, isSubprocessDL), subprocessesBeingWalked));
+        } finally {
+            subprocessesBeingWalked.remove(subProcessId);
         }
     }
 
@@ -1126,30 +1257,30 @@ public class ValidateBpmnModel {
                 extractWrittenVariables(property, writtenVariables);
             }
         } else {
-            if (input.getVariableSource().equals(SCRIPT.toString())) {
+            if (SCRIPT.toString().equals(input.getVariableSource())) {
                 writtenVariables.addAll(retrieveWriteVariables(input.getValue()));
             }
         }
     }
 
-    private void validateInput(ElementNode node, ElementNodeInput input, String path, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private void validateInput(ElementNode node, ElementNodeInput input, String path, LevelContext level, Set<PayloadVariable> nodePayload) {
         String childPath = path.isEmpty() ? input.getName() : path + "." + input.getName();
         if (input.hasProperties()) {
             for (ElementNodeInput property : input.getProperties()) {
-                validateInput(node, property, childPath, startingPayload, nodePayload);
+                validateInput(node, property, childPath, level, nodePayload);
             }
         } else {
-            validateInputValue(node, input, childPath, startingPayload, nodePayload);
+            validateInputValue(node, input, childPath, level, nodePayload);
         }
     }
 
-    private void validateInputValue(ElementNode node, ElementNodeInput input, String path, Set<PayloadVariable> startingPayload, Set<PayloadVariable> nodePayload) {
+    private void validateInputValue(ElementNode node, ElementNodeInput input, String path, LevelContext level, Set<PayloadVariable> nodePayload) {
         if (input.getVariableSource().equals(CONSTANT.toString())) {
             validateConstantInput(node, input, path);
         } else if (input.getVariableSource().equals(EXPRESSION.toString())) {
-            validateExpressionInput(node, input, path, startingPayload, nodePayload);
+            validateExpressionInput(node, input, path, level, nodePayload);
         } else if (input.getVariableSource().equals(SCRIPT.toString())) {
-            validateScriptInput(node, input, path, startingPayload, nodePayload);
+            validateScriptInput(node, input, path, level, nodePayload);
         }
     }
 
